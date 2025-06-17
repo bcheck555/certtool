@@ -1,7 +1,7 @@
 # CertTool
 
 ## Certificate Request & Export Automation for Splunk
-This PowerShell script automates the process of requesting, approving, retrieving, and converting SSL certificates for use with Splunk Universal Forwarder. It interacts with a Microsoft Certificate Authority and uses OpenSSL to export and format the certificate files.
+This PowerShell script automates the process of requesting, approving, retrieving, and converting SSL certificates for use with Splunk and Splunk Universal Forwarder. It interacts with a Microsoft Certificate Authority and uses OpenSSL to export and format the certificate files.
 
 ## 📦 Features
 Auto-generates certificate requests using a configurable template
@@ -19,15 +19,13 @@ PowerShell 5.x+
 
 Access to a Microsoft Enterprise Certificate Authority
 
-Splunk Universal Forwarder installed (openssl.exe required)
+Splunk or Splunk Universal Forwarder installed (openssl.exe required)
 
 Required permissions to issue and retrieve certs
 
-Optional: PsExec (commented out in script)
-
 ## 🚀 Usage
 powershell
-.\Generate-Certificate.ps1 `
+.\CertTool.ps1 `
     -hostName "your-host-name" `
     -domainName "your.domain.com" `
     -binPath "C:\Program Files\SplunkUniversalForwarder\bin" `
