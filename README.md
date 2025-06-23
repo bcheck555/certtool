@@ -24,13 +24,14 @@ Splunk or Splunk Universal Forwarder installed (openssl.exe required)
 Required permissions to issue and retrieve certs
 
 ## 🚀 Usage
-powershell
+``` powershell
 .\CertTool.ps1 `
     -hostName "your-host-name" `
     -domainName "your.domain.com" `
     -binPath "C:\Program Files\SplunkUniversalForwarder\bin" `
     -certPass "yourPrivateKeyPassword" `
     -certPath "C:\Temp\Certs"
+```
 If parameters are omitted, the script will prompt for missing values.
 
 ## 📄 Output
