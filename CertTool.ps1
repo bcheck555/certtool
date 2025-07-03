@@ -1,108 +1,95 @@
 ﻿param (
-    [Parameter()][string]$hostName = $env:COMPUTERNAME,
-    [Parameter()][string]$domainName = $env:USERDNSDOMAIN,
-    [Parameter()][string]$binPath = "C:\Program Files\SplunkUniversalForwarder\bin",
-    [Parameter()][string]$certPass,
-    [Parameter()][string]$certPath
+    [Parameter()][ValidateNotNullOrEmpty()][string]$caServer     = "dc01.idc.local\IDC-DC01-CA",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$certTemplate = "NETSECCWeb",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$hostName = $env:COMPUTERNAME.ToUpper(),
+    [Parameter()][ValidateNotNullOrEmpty()][string]$domainName = $env:USERDNSDOMAIN,
+    [Parameter()][ValidateNotNullOrEmpty()][string]$certSubject = "CN=$hostName.$domainName",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$binPath = "C:\Program Files\SplunkUniversalForwarder\bin",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$certPass,
+    [Parameter()][string]$certPath = (Get-Location).Path
 )
-$hostName = $hostName.ToUpper()
-if ($certPath -eq $null -or $certPath -eq "") {
-    $certPath = (Get-Location).Path
+
+# Prompt if necessary
+if (-not (Test-Path $binPath)) {
+    $binPath = Read-Host -Prompt "Enter path to bin folder"
 }
-if ($binPath -eq $null -or $binPath -eq "") {
-    $binPath = Read-Host -Prompt "Enter path to bin folder:"
+if (-not $certPass) {
+    $certPass = Read-Host -Prompt "Enter a password for the private key"
 }
-if ($certPass -eq $null -or $certPass -eq "") {
-    $certPass = Read-Host -Prompt "Enter a password for the private key:"
-}
+
 $passSecure = ConvertTo-SecureString $certPass -AsPlainText -Force
-#$binPsexec = "C:\SIATSS\Apps\SysInternals\psexec.exe"
-$caServer = "dc01.idc.local\IDC-DC01-CA"
-$certStore = "Cert:\LocalMachine\My"
-$infFile = "RequestPolicy.inf"
-$reqFile = "$hostName`_Splunk.req"
-$crtFile = "$hostName`_Splunk.crt"
-$pfxFile = "$hostName`_Splunk.pfx"
-$keyFile = "$hostName`_Splunk.key"
-$pemFile = "$hostName`_Splunk.pem"
-$p_pFile = "$hostName`_Splunk2.pem"
-$certTemplate = "NETSECCWeb"
-#$certTemplate = "NETSRSAWeb"
+$certStore    = "Cert:\LocalMachine\My"
 
-if (!(Test-Path -Path $certPath -PathType Container)) {
-    New-Item -ItemType "directory" -Path $certPath
+# Define file names
+$infFile   = "$certPath\$hostName`_RequestPolicy.inf"
+$reqFile   = "$certPath\$hostName`_Splunk.req"
+$crtFile   = "$certPath\$hostName`_Splunk.crt"
+$pfxFile   = "$certPath\$hostName`_Splunk.pfx"
+$keyFile   = "$certPath\$hostName`_Splunk.key"
+$pemFile   = "$certPath\$hostName`_Splunk.pem"
+$combined  = "$certPath\$hostName`_Splunk2.pem"
+
+# Create certificate path if it doesn't exist
+if (!(Test-Path $certPath)) {
+    New-Item -ItemType Directory -Path $certPath | Out-Null
 }
 
-Write-Output @"
-[Version] 
-Signature="$Windows NT$"
+# Generate INF file
+@"
+[Version]
+Signature="\$Windows NT\$"
 [NewRequest]
-Subject = "CN=$hostName.$domainName"
+Subject = "$certSubject"
 Exportable = TRUE
 KeySpec = 1
-
-;UNCOMMENT for ECDH cert.
-ProviderName="Microsoft Software Key Storage Provider"
+ProviderName = "Microsoft Software Key Storage Provider"
 KeyLength = 384
 KeyAlgorithm = ECDH_P384
-
-;UNCOMMENT for RSA cert.
-;ProviderName="Microsoft RSA SChannel Cryptographic Provider"
-;RequestType = PKCS10
-;KeyLength = 2048
-;KeyUsage = 0xA0
-;MachineKeySet = TRUE
-
 [Extensions]
-; If your client operating system is Windows Server 2008, Windows Server 2008 R2, Windows Vista, or Windows 7
-; SANs can be included in the Extensions section by using the following text format. Note 2.5.29.17 is the OID for a SAN extension.
-
 2.5.29.17 = "{text}"
 _continue_ = "dns=$hostName&"
 _continue_ = "dns=$hostName.$domainName&"
-
 [RequestAttributes]
-;Because SSL/TLS does not require a Subject name when a SAN extension is included, the certificate Subject name can be empty.
-;If you are using another protocol, verify the certificate requirements.
-Subject = "CN=$hostName.$domainName"  ; Remove to use an empty Subject name.
-CertificateTemplate = "$certTemplate"  ; Modify for your environment by using the LDAP common name of the template.
-;Required only for enterprise CAs.
-"@ > $certPath\$infFile
+CertificateTemplate = "$certTemplate"
+"@ | Set-Content -Path $infFile
 
-###Create req file
-certreq -new $certPath\$infFile $certPath\$reqFile
-###Submit req file
-$request = certreq -submit -config $caServer $certPath\$reqFile $certPath\$crtFile
-###Approve req
-#certutil -config $caServer -resubmit $request.split("`n ")[1]
-###Retrieve cert
+# Create and submit the certificate request
+certreq -new $infFile $reqFile
+$request = certreq -submit -config $caServer $reqFile $crtFile
+
+# Wait for certificate approval
 do {
-    Remove-Item $certPath\$hostName`_Splunk.rsp
-    Write-Host "Pausing 60 seconds. Please issue certificate request:" $request.split("`n ")[1]
-    Start-Sleep -Seconds 60
-    certreq -config $caServer -retrieve $request.split("`n ")[1] $certPath\$crtFile
+    if (Test-Path "$certPath\$hostName`_Splunk.rsp") {
+        Remove-Item "$certPath\$hostName`_Splunk.rsp"
     }
-    until (Test-Path -Path $certPath\$crtFile -PathType Leaf)
-###Import cert to store
-$import = Import-Certificate -FilePath "$certPath\$crtFile" -CertStoreLocation $certStore
-###Export cert and key
-Get-ChildItem -Path $certStore | Where-Object {$_.Thumbprint -eq $import.Thumbprint} | Export-PfxCertificate -FilePath "$certPath\$pfxFile" -Password $passSecure
+    Write-Host "Waiting for certificate approval. Request ID: $($request.split("`n ")[1])"
+    Start-Sleep -Seconds 60
+    certreq -config $caServer -retrieve $request.split("`n ")[1] $crtFile
+} until (Test-Path $crtFile)
 
-###Convert for Splunk
-& $binPath\openssl.exe pkcs12 -in "$certPath\$pfxFile" -passin pass:$certPass -passout pass:$certPass -clcerts -nokeys -out "$certPath\$pemFile"
-& $binPath\openssl.exe pkcs12 -in "$certPath\$pfxFile" -passin pass:$certPass -passout pass:$certPass -nocerts -out "$certPath\$keyFile"
+# Import certificate
+$import = Import-Certificate -FilePath $crtFile -CertStoreLocation $certStore
 
-###Strip out the fucking attributes
-foreach ($filePath in ("$certPath\$pemFile","$certPath\$keyFile")) {
-    $fileContent = Get-Content $filePath
-    $targetString = "-----BEGIN"
-    $lineNumber = ($fileContent | Select-String $targetString).LineNumber
-    if ($lineNumber) {
-        $fileContent | Select-Object -Skip ($lineNumber - 1) | Set-Content -Path $filePath
+# Export PFX
+Get-ChildItem -Path $certStore | Where-Object { $_.Thumbprint -eq $import.Thumbprint } |
+    Export-PfxCertificate -FilePath $pfxFile -Password $passSecure
+
+# Convert to PEM and Key
+& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$certPass -clcerts -nokeys -out $pemFile
+& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$certPass -nocerts -out $keyFile -passout pass:$certPass
+
+# Remove unnecessary headers in PEM files
+foreach ($file in @($pemFile, $keyFile)) {
+    $content = Get-Content $file
+    $start = ($content | Select-String "-----BEGIN").LineNumber
+    if ($start) {
+        $cleaned = $content | Select-Object -Skip ($start - 1)
+        Set-Content -Path $file -Value $cleaned
     } else {
-        Write-Host "Target string not found in file."
+        Write-Host "Header not found in $file."
     }
 }
 
-Set-Content -Path $certPath\$p_pFile -Value (Get-Content -Path $certPath\$pemFile) -Force
-Add-Content -Path $certPath\$p_pFile -Value (Get-Content -Path $certPath\$keyFile)
+# Combine PEM and key
+Set-Content -Path $combined -Value (Get-Content $pemFile)
+Add-Content -Path $combined -Value (Get-Content $keyFile)
