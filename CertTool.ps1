@@ -5,20 +5,24 @@
     [Parameter()][ValidateNotNullOrEmpty()][string]$domainName = $env:USERDNSDOMAIN,
     [Parameter()][ValidateNotNullOrEmpty()][string]$certSubject = "CN=$hostName.$domainName",
     [Parameter()][ValidateNotNullOrEmpty()][string]$binPath = "C:\Program Files\SplunkUniversalForwarder\bin",
-    [Parameter()][ValidateNotNullOrEmpty()][string]$certPass,
-    [Parameter()][string]$certPath = (Get-Location).Path
+    [Parameter()][ValidateNotNullOrEmpty()][SecureString]$certPass,
+    [Parameter()][ValidateNotNullOrEmpty()][string]$certStore = "Cert:\LocalMachine\My",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$certPath = (Get-Location).Path
 )
 
 # Prompt if necessary
 if (-not (Test-Path $binPath)) {
     $binPath = Read-Host -Prompt "Enter path to bin folder"
 }
+write-host $certPath
 if (-not $certPass) {
-    $certPass = Read-Host -Prompt "Enter a password for the private key"
+    $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
 }
 
-$passSecure = ConvertTo-SecureString $certPass -AsPlainText -Force
-$certStore    = "Cert:\LocalMachine\My"
+# Convert SecureString for use
+$plainPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+    [Runtime.InteropServices.Marshal]::SecureStringToBSTR($certPass)
+)
 
 # Define file names
 $infFile   = "$certPath\$hostName`_RequestPolicy.inf"
@@ -72,11 +76,11 @@ $import = Import-Certificate -FilePath $crtFile -CertStoreLocation $certStore
 
 # Export PFX
 Get-ChildItem -Path $certStore | Where-Object { $_.Thumbprint -eq $import.Thumbprint } |
-    Export-PfxCertificate -FilePath $pfxFile -Password $passSecure
+    Export-PfxCertificate -FilePath $pfxFile -Password $certPass
 
 # Convert to PEM and Key
-& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$certPass -clcerts -nokeys -out $pemFile
-& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$certPass -nocerts -out $keyFile -passout pass:$certPass
+& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$plainPass -clcerts -nokeys -out $pemFile
+& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$plainPass -nocerts -out $keyFile -passout pass:$plainPass
 
 # Remove unnecessary headers in PEM files
 foreach ($file in @($pemFile, $keyFile)) {
