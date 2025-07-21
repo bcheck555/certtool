@@ -14,7 +14,7 @@
 if (-not (Test-Path $binPath)) {
     $binPath = Read-Host -Prompt "Enter path to bin folder"
 }
-write-host $certPath
+
 if (-not $certPass) {
     $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
 }
