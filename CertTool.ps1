@@ -1,5 +1,5 @@
 ﻿param (
-    [Parameter()][ValidateNotNullOrEmpty()][string]$caServer     = "dc01.idc.local\IDC-DC01-CA",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$caServer = "dc01.idc.local\IDC-DC01-CA",
     [Parameter()][ValidateNotNullOrEmpty()][string]$certTemplate = "NETSECCWeb",
     [Parameter()][ValidateNotNullOrEmpty()][string]$hostName = $env:COMPUTERNAME.ToUpper(),
     [Parameter()][ValidateNotNullOrEmpty()][string]$domainName = $env:USERDNSDOMAIN,
@@ -10,19 +10,26 @@
     [Parameter()][ValidateNotNullOrEmpty()][string]$certPath = (Get-Location).Path
 )
 
-# Prompt if necessary
-if (-not (Test-Path $binPath)) {
-    $binPath = Read-Host -Prompt "Enter path to bin folder"
-}
+. ".\SplunkFunctions.ps1"
 
-if (-not $certPass) {
-    $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
+# Check for Az module and install if missing
+Check-AzModule
+
+# Prompt if necessary
+$keyVaulttoken = Invoke-RestMethod -Uri 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.usgovcloudapi.net' -Method GET -Headers @{Metadata="true"}
+$headers = @{"Authorization" = "Bearer $($keyVaulttoken.access_token)"}
+try {
+    $KeyVaultSecret = Invoke-RestMethod -Uri https://idc-kv-test.vault.usgovcloudapi.net/secrets/SplunkCertPass/2640ee5e59334d3ea962dce839318e7d?api-version=7.1 -Headers $headers
+    $certPass = ConvertTo-SecureString $KeyVaultSecret.value -AsPlainText -Force
+} catch {
+    Write-Warning "Failed to import certificate password. Executing fallback logic..."
+    if (-not $certPass) {
+        $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
+    }
 }
 
 # Convert SecureString for use
-$plainPass = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
-    [Runtime.InteropServices.Marshal]::SecureStringToBSTR($certPass)
-)
+$plainPass = ConvertTo-PlainText $certPass
 
 # Define file names
 $infFile   = "$certPath\$hostName`_RequestPolicy.inf"
@@ -46,9 +53,21 @@ Signature="\$Windows NT\$"
 Subject = "$certSubject"
 Exportable = TRUE
 KeySpec = 1
-ProviderName = "Microsoft Software Key Storage Provider"
+
+;UNCOMMENT for ECDH cert.
+;CHANGE certTemplate in PARAMS!!!
+ProviderName="Microsoft Software Key Storage Provider"
 KeyLength = 384
 KeyAlgorithm = ECDH_P384
+
+;UNCOMMENT for RSA cert.
+;CHANGE certTemplate in PARAMS!!!
+;ProviderName="Microsoft RSA SChannel Cryptographic Provider"
+;RequestType = PKCS10
+;KeyLength = 2048
+;KeyUsage = 0xA0
+;MachineKeySet = TRUE
+
 [Extensions]
 2.5.29.17 = "{text}"
 _continue_ = "dns=$hostName&"
@@ -97,3 +116,10 @@ foreach ($file in @($pemFile, $keyFile)) {
 # Combine PEM and key
 Set-Content -Path $combined -Value (Get-Content $pemFile)
 Add-Content -Path $combined -Value (Get-Content $keyFile)
+
+# Remove Files
+Remove-Item -Path "$certPath\$hostName`_RequestPolicy.inf" -Force
+Remove-Item -Path "$certPath\$hostName`_Splunk.req" -Force
+Remove-Item -Path "$certPath\$hostName`_Splunk.rsp" -Force
+Remove-Item -Path "$certPath\$hostName`_Splunk.crt" -Force
+Remove-Item -Path "$certPath\$hostName`_Splunk.pfx" -Force
