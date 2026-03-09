@@ -10,7 +10,11 @@
     [Parameter()][ValidateNotNullOrEmpty()][string]$certPath = (Get-Location).Path
 )
 
-. ".\SplunkFunctions.ps1"
+$netsModuleManifest = Join-Path $PSScriptRoot "..\nets_module\NETS.psd1"
+if (-not (Test-Path $netsModuleManifest)) {
+    throw "NETS module manifest not found at: $netsModuleManifest"
+}
+Import-Module $netsModuleManifest -Force -ErrorAction Stop
 
 # Check for Az module and install if missing
 Check-AzModule
