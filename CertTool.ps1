@@ -31,6 +31,9 @@
 .PARAMETER certPath
     The local directory where temporary request files (.inf, .csr, .crt) will be stored. Defaults to the current location.
 
+.PARAMETER friendlyName
+    A friendly name to assign to the imported certificate. Defaults to "5318008".
+
 .PARAMETER GenerateOnly
     Switch to enable offline mode. The script will generate the .inf and .csr files but will not attempt to submit them to a CA.
 
@@ -51,6 +54,7 @@ param (
     [Parameter()][string[]]$additionalSANs = @(),
     [Parameter()][ValidateNotNullOrEmpty()][string]$certStore = "Cert:\LocalMachine\My",
     [Parameter()][ValidateNotNullOrEmpty()][string]$certPath = (Get-Location).Path,
+    [Parameter()][string]$friendlyName = "5318008",
     [Parameter()][switch]$GenerateOnly
 )
 
@@ -240,6 +244,7 @@ $csrBase = @"
 Signature="`$Windows NT`$"
 [NewRequest]
 Subject = "$certSubject"
+FriendlyName = "$friendlyName"
 Exportable = $exportable
 KeySpec = 1
 
@@ -310,8 +315,9 @@ do {
     certreq -config $caServer -retrieve $request.split("`n ")[1] $crtFile
 } until (Test-Path $crtFile)
 
-# Import certificate
-$import = Import-Certificate -FilePath $crtFile -CertStoreLocation $certStore
+# Import certificate — certreq -accept links the private key, cleans up the pending request,
+# and honours FriendlyName from the INF.
+certreq -accept $crtFile
 
 # Remove Files
 Remove-Item -Path "$certPath\$hostName.inf" -Force -ErrorAction SilentlyContinue
@@ -320,4 +326,3 @@ Remove-Item -Path "$certPath\$hostName.rsp" -Force -ErrorAction SilentlyContinue
 Remove-Item -Path "$certPath\$hostName.crt" -Force -ErrorAction SilentlyContinue
 
 Write-Host "Certificate generated and imported successfully."
-Write-Host "Thumbprint: $($import.Thumbprint)"
