@@ -53,19 +53,25 @@ if (-not (Test-Path $netsModuleManifest)) {
 }
 Import-Module $netsModuleManifest -Force -ErrorAction Stop
 
-# Check for Az module and install if missing
+# Ensure Az module is available (required for Key Vault integration)
 Check-AzModule
 
-# Prompt if necessary
-$keyVaulttoken = Invoke-RestMethod -Uri 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.usgovcloudapi.net' -Method GET -Headers @{Metadata = "true" }
-$headers = @{"Authorization" = "Bearer $($keyVaulttoken.access_token)" }
-try {
-    $KeyVaultSecret = Invoke-RestMethod -Uri https://idc-kv-test.vault.usgovcloudapi.net/secrets/SplunkCertPass/2640ee5e59334d3ea962dce839318e7d?api-version=7.1 -Headers $headers
-    $certPass = ConvertTo-SecureString $KeyVaultSecret.value -AsPlainText -Force
-}
-catch {
-    Write-Warning "Failed to import certificate password. Executing fallback logic..."
-    if (-not $certPass) {
+# Attempt to fetch certificate password from Azure Key Vault using Managed Identity.
+# This requires the script to run in a context with Managed Identity enabled (e.g., Azure VM/VMSS).
+# The IMDS endpoint (169.254.169.254) is used to obtain an OAuth token for US Government Cloud.
+if (-not $certPass) {
+    try {
+        Write-Host "Attempting to fetch certificate password from Azure Key Vault..."
+        $keyVaulttoken = Invoke-RestMethod -Uri 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.usgovcloudapi.net' -Method GET -Headers @{Metadata = "true" }
+        $headers = @{"Authorization" = "Bearer $($keyVaulttoken.access_token)" }
+        # Hardcoded Key Vault reference: idc-kv-test/SplunkCertPass
+        $KeyVaultSecret = Invoke-RestMethod -Uri 'https://idc-kv-test.vault.usgovcloudapi.net/secrets/SplunkCertPass/2640ee5e59334d3ea962dce839318e7d?api-version=7.1' -Headers $headers
+        $certPass = ConvertTo-SecureString $KeyVaultSecret.value -AsPlainText -Force
+        Write-Host "Certificate password retrieved from Key Vault."
+    }
+    catch {
+        Write-Warning "Failed to fetch certificate password from Key Vault. Falling back to interactive prompt."
+        Write-Warning "Ensure Managed Identity is enabled and Key Vault secret exists: https://idc-kv-test.vault.usgovcloudapi.net/secrets/SplunkCertPass"
         $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
     }
 }
@@ -98,21 +104,26 @@ if (-not $Thumbprint) {
 Get-ChildItem -Path $certStore | Where-Object { $_.Thumbprint -eq $Thumbprint } |
 Export-PfxCertificate -FilePath $pfxFile -Password $certPass
 
-# Convert to PEM and Key
+# Convert PFX to PEM and KEY formats using OpenSSL.
+# -clcerts -nokeys: Extracts the certificate chain without the private key
+# -nocerts: Extracts the private key without the certificate
 & "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$plainPass -clcerts -nokeys -out $pemFile
 & "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$plainPass -nocerts -out $keyFile -passout pass:$plainPass
 
-# Remove unnecessary headers in PEM files
+# Remove unnecessary OpenSSL header comments from PEM files.
+# Splunk expects clean PEM/key files without metadata headers for proper parsing.
 foreach ($file in @($pemFile, $keyFile)) {
     if (Test-Path $file) {
         $content = Get-Content $file
+        # Find the first "-----BEGIN" marker, which indicates start of actual PEM data
         $start = ($content | Select-String "-----BEGIN").LineNumber
         if ($start) {
+            # Skip all lines before the BEGIN marker (removes OpenSSL metadata/comments)
             $cleaned = $content | Select-Object -Skip ($start - 1)
             Set-Content -Path $file -Value $cleaned
         }
         else {
-            Write-Host "Header not found in $file."
+            Write-Host "Warning: BEGIN marker not found in $file. File may not be valid PEM format."
         }
     }
     else {

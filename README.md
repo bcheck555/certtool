@@ -12,9 +12,12 @@ A collection of PowerShell scripts to automate certificate acquisition from a Mi
 ## 🛠️ Prerequisites
 
 - **PowerShell 5.1+**
-- **Microsoft Enterprise CA** (for online mode)
-- **OpenSSL** (included with Splunk/Universal Forwarder)
-- **NETS PowerShell Module** (expected at `C:\NETS\scripts\nets_module`)
+- **Microsoft Enterprise CA** (for online mode in `CertTool.ps1`)
+- **OpenSSL** (included with Splunk/Universal Forwarder, required for `Export-SplunkCert.ps1`)
+- **NETS PowerShell Module** (expected at `C:\NETS\scripts\nets_module` or in PSModulePath)
+- **Azure Managed Identity** (required for automatic Key Vault password retrieval in `Export-SplunkCert.ps1`)
+  - Falls back to interactive prompt if Key Vault is unreachable
+  - Requires appropriate permissions to access the Azure Key Vault secret
 
 ---
 
@@ -50,7 +53,12 @@ Once the certificate is in the local store, use this script to export it for Spl
     -certPath "C:\SplunkCerts"
 ```
 
-**Note:** This script requires a private key password. It will attempt to fetch one from Azure Key Vault or prompt you interactively.
+**Note:** This script requires a private key password. It attempts to fetch one from Azure Key Vault (`idc-kv-test`) using Managed Identity. If the Key Vault is unreachable or the system lacks Managed Identity, it will prompt you interactively.
+
+For automatic retrieval, ensure:
+- The VM/system has Managed Identity enabled
+- The following secret exists in the Key Vault: `idc-kv-test/secrets/SplunkCertPass`
+- The Managed Identity has access to retrieve this secret
 
 ---
 
@@ -66,8 +74,11 @@ Files are saved in the specified `-certPath`:
 ## ⚠️ Notes
 
 - **Default Algorithm**: `CertTool.ps1` defaults to **RSA 4096**. You can choose ECDH variants in offline mode.
-- **Permissions**: Must be run as Administrator to access the Local Machine certificate store.
-- **Template**: Ensure the CA template allows "Supply in request" for the Subject Name if you override it.
+- **Permissions**: 
+  - `CertTool.ps1`: Requires Administrator privileges to access and import certificates to the Local Machine store.
+  - `Export-SplunkCert.ps1`: Requires Administrator (or SYSTEM context) for certificate export and Key Vault access via Managed Identity.
+- **CA Template**: Ensure the CA template allows "Supply in request" for the Subject Name if you override it.
+- **Key Vault Reference**: The Key Vault endpoint is currently hardcoded to `idc-kv-test` for the US Government Cloud. Update the URI in `Export-SplunkCert.ps1` if using a different Key Vault.
 
 ## 🛡️ License
 
