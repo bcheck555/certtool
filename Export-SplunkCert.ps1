@@ -1,3 +1,41 @@
+<#
+.SYNOPSIS
+    Exports a certificate from the local store and converts it for Splunk use.
+
+.DESCRIPTION
+    This script exports a certificate (identified by thumbprint or subject) from the Windows certificate store
+    to a PFX file, then uses OpenSSL to convert it into PEM and KEY files compatible with Splunk.
+    It combines the certificate and private key into a single PEM file often used by Splunk Universal Forwarder.
+
+.PARAMETER hostName
+    The hostname used in the certificate file names. Defaults to the local computer name.
+
+.PARAMETER domainName
+    The domain name used in the DNS subject. Defaults to the current user's DNS domain.
+
+.PARAMETER certSubject
+    The subject string of the certificate to find (e.g. "CN=server.domain.com").
+
+.PARAMETER binPath
+    The path to the Splunk 'bin' directory containing openssl.exe. Defaults to standard Universal Forwarder path.
+
+.PARAMETER certPass
+    A SecureString containing the password for the PFX and private key. If omitted, the script tries to fetch it from a Key Vault or prompts.
+
+.PARAMETER certStore
+    The certificate store path to search. Defaults to "Cert:\LocalMachine\My".
+
+.PARAMETER certPath
+    The local directory where the exported certificate files will be stored. Defaults to the current location.
+
+.PARAMETER Thumbprint
+    Explicit thumbprint of the certificate to export. If omitted, the script searches by subject.
+
+.EXAMPLE
+    $pass = Read-Host -AsSecureString
+    .\Export-SplunkCert.ps1 -Thumbprint "ABC123DEF..." -certPass $pass -certPath "C:\SplunkCerts"
+    Exports the specific certificate and saves Splunk-ready files to the specified path.
+#>
 param (
     [Parameter()][ValidateNotNullOrEmpty()][string]$hostName = $env:COMPUTERNAME.ToUpper(),
     [Parameter()][ValidateNotNullOrEmpty()][string]$domainName = $env:USERDNSDOMAIN,

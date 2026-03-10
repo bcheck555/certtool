@@ -1,4 +1,48 @@
-﻿param (
+﻿<#
+.SYNOPSIS
+    Automates certificate request and acquisition from a Microsoft Certificate Authority.
+
+.DESCRIPTION
+    This script generates a certificate request (INF and CSR), submits it to a Microsoft Enterprise CA, 
+    waits for approval/issuance, and imports the resulting certificate into the local machine store.
+    It supports an offline mode (-GenerateOnly) for generating requests without a live CA connection.
+
+.PARAMETER caServer
+    The Configuration string for the CA (e.g. "CAServer\CA-Name"). If omitted, the script tries to detect it.
+
+.PARAMETER certTemplate
+    The name of the certificate template to use. If omitted, the script will query the CA for available templates.
+
+.PARAMETER hostName
+    The hostname to use in the certificate subject. Defaults to the local computer name.
+
+.PARAMETER domainName
+    The domain name to use in the certificate subject. Defaults to the current user's DNS domain.
+
+.PARAMETER certSubject
+    The full subject string for the certificate (e.g. "CN=server.domain.com").
+
+.PARAMETER additionalSANs
+    An array of additional DNS Subject Alternative Names (SANs) to include in the request.
+
+.PARAMETER certStore
+    The certificate store path where the issued certificate will be imported. Defaults to "Cert:\LocalMachine\My".
+
+.PARAMETER certPath
+    The local directory where temporary request files (.inf, .csr, .crt) will be stored. Defaults to the current location.
+
+.PARAMETER GenerateOnly
+    Switch to enable offline mode. The script will generate the .inf and .csr files but will not attempt to submit them to a CA.
+
+.EXAMPLE
+    .\CertTool.ps1 -certTemplate "WebServerExportable" -additionalSANs "alias.domain.com", "other.domain.com"
+    Requests a certificate using the specified template and adds extra SANs.
+
+.EXAMPLE
+    .\CertTool.ps1 -GenerateOnly
+    Starts interactive prompts to generate a CSR for manual submission later.
+#>
+param (
     [Parameter()][string]$caServer = "",
     [Parameter()][string]$certTemplate = "",
     [Parameter()][ValidateNotNullOrEmpty()][string]$hostName = $env:COMPUTERNAME.ToUpper(),
@@ -106,7 +150,7 @@ if (!(Test-Path $certPath)) {
 
 # Defaults
 $keyAlgo = "RSA"
-$keyLength = 2048
+$keyLength = 4096
 $providerName = ""
 $exportable = "FALSE"
 
