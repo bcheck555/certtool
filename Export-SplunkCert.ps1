@@ -85,7 +85,7 @@ if (-not $netsImported) {
 }
 
 # Check if Az module is available for Key Vault integration
-$azAvailable = Check-AzModule -Quiet
+$azAvailable = Test-AzModule -Quiet
 
 # Attempt to fetch certificate password from Azure Key Vault using Managed Identity if not provided
 if (-not $certPass) {
