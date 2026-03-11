@@ -113,10 +113,12 @@ if (-not $certPass) {
 # Auto-detect CA name from certutil if not provided
 if (-not $CAName) {
     try {
-        $caLine = certutil -dump 2>$null | Select-String 'Config:\s+"([^"]+)"' | Select-Object -First 1
-        if ($caLine -and $caLine.Matches) { 
-            $CAName = $caLine.Matches[0].Groups[1].Value
-            Write-Verbose "Detected CA: $CAName"
+        $caLine = certutil -dump 2>$null | Select-String 'Name:\s+(.+)' | Select-Object -First 1
+        if ($caLine -and $caLine.Matches) {
+            # Strip surrounding quotes; certutil may return "SERVER\CA-NAME" — use only the CA name portion
+            $raw = $caLine.Matches[0].Groups[1].Value.Trim().Trim('"')
+            $CAName = if ($raw -match '\\(.+)$') { $Matches[1].Trim() } else { $raw }
+            Write-Verbose "Detected CA name: '$CAName'"
         }
     }
     catch {
@@ -161,19 +163,30 @@ if (-not $Thumbprint) {
             continue
         }
         
-        # Parse SAN extension to check for dns=$sanHostname
+        # Parse SAN extension to check for dns=$sanHostname (case-insensitive)
         $sanValue = $sanExtension.Format($false)
-        if ($sanValue -notmatch "DNS Name=$sanHostname") {
-            Write-Verbose "  - SAN does not contain dns=$sanHostname. SAN=$sanValue"
+        # Match either the FQDN or just the hostname within DNS Name entries
+        $sanMatches = [regex]::Matches($sanValue, "DNS Name=([^,\r\n]+)", [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)
+        $foundSAN = $false
+        foreach ($sanMatch in $sanMatches) {
+            $san = $sanMatch.Groups[1].Value.Trim()
+            if ($san -ieq $sanHostname -or $san -ieq $hostName) {
+                $foundSAN = $true
+                Write-Verbose "  - SAN match: $san"
+                break
+            }
+        }
+        if (-not $foundSAN) {
+            Write-Verbose "  - SAN does not contain $sanHostname or $hostName. SANs: $sanValue"
+            Write-Host "    FAILS SAN check. Looking for: $sanHostname or $hostName. SANs: $sanValue" -ForegroundColor DarkYellow
             continue
         }
-        
-        Write-Verbose "  - SAN matches: dns=$sanHostname"
         
         # Check if issued by the local CA (if CAName was detected)
         if ($CAName) {
             if ($c.Issuer -notmatch [regex]::Escape($CAName)) {
                 Write-Verbose "  - Issuer does not match CA: Issuer=$($c.Issuer)"
+                Write-Host "    FAILS CA check. Expected: $CAName. Issuer: $($c.Issuer)" -ForegroundColor DarkYellow
                 continue
             }
             Write-Verbose "  - Issuer matches CA: $CAName"
@@ -183,23 +196,26 @@ if (-not $Thumbprint) {
         }
         
         # Verify private key is exportable
+        # Note: The export to PFX will fail if the key isn't actually exportable,
+        # so we just do a basic check here. The export process is the real validation.
         try {
-            # Try to export the private key - if it doesn't have the exportable flag, this may fail
-            $keyInfo = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($c, (ConvertTo-PlainText $certPass), [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
-            if ($keyInfo.PrivateKey -eq $null -and $keyInfo.GetRSAPrivateKey() -eq $null -and $keyInfo.GetECDsaPrivateKey() -eq $null) {
-                Write-Verbose "  - Private key not exportable"
+            # Basic check: ensure the certificate has a usable private key
+            if ($c.PrivateKey -eq $null -and $c.GetRSAPrivateKey() -eq $null -and $c.GetECDsaPrivateKey() -eq $null) {
+                Write-Verbose "  - Private key not available"
+                Write-Host "    FAILS exportable key check: No private key available" -ForegroundColor DarkYellow
                 continue
             }
-            Write-Verbose "  - Private key is exportable"
+            Write-Verbose "  - Private key is available"
         }
         catch {
-            Write-Verbose "  - Error checking private key exportability: $($_.Exception.Message)"
+            Write-Verbose "  - Error checking private key: $($_.Exception.Message)"
+            Write-Host "    FAILS exportable key check. Error: $($_.Exception.Message)" -ForegroundColor DarkYellow
             continue
         }
         
         # Found a matching certificate
         $cert = $c
-        Write-Verbose "  ✓ Certificate matches all criteria"
+        Write-Verbose "  [OK] Certificate matches all criteria"
         break
     }
     
@@ -262,7 +278,7 @@ try {
     
     # Combine certificate and key into single PEM file (cert first, then key)
     Write-Verbose "Combining certificate and key into single PEM file..."
-    $combinedContent = $certContent + $keyContent
+    $combinedContent = $certContent + "`n" + $keyContent
     
     # Write the combined file
     Set-Content -Path $combined -Value $combinedContent -Encoding ASCII -Force
