@@ -36,11 +36,13 @@ This script requests a certificate and imports it into the local machine store.
 ```
 
 #### 🌐 Offline Generation (`-GenerateOnly`)
+
 If the CA is unreachable or you need to submit the request manually, use the `-GenerateOnly` switch:
 
 ```powershell
 .\CertTool.ps1 -GenerateOnly
 ```
+
 The script will prompt for requirements (RSA/ECDH, Key Length, etc.) and produce a `.csr` file.
 
 ### 2. Exporting for Splunk (`Export-SplunkCert.ps1`)
@@ -56,6 +58,7 @@ Once the certificate is in the local store, use this script to export it for Spl
 **Note:** This script requires a private key password. It attempts to fetch one from Azure Key Vault (`idc-kv-test`) using Managed Identity. If the Key Vault is unreachable or the system lacks Managed Identity, it will prompt you interactively.
 
 For automatic retrieval, ensure:
+
 - The VM/system has Managed Identity enabled
 - The following secret exists in the Key Vault: `idc-kv-test/secrets/SplunkCertPass`
 - The Managed Identity has access to retrieve this secret
@@ -74,7 +77,7 @@ Files are saved in the specified `-certPath`:
 ## ⚠️ Notes
 
 - **Default Algorithm**: `CertTool.ps1` defaults to **RSA 4096**. You can choose ECDH variants in offline mode.
-- **Permissions**: 
+- **Permissions**:
   - `CertTool.ps1`: Requires Administrator privileges to access and import certificates to the Local Machine store.
   - `Export-SplunkCert.ps1`: Requires Administrator (or SYSTEM context) for certificate export and Key Vault access via Managed Identity.
 - **CA Template**: Ensure the CA template allows "Supply in request" for the Subject Name if you override it.
