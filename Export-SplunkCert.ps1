@@ -1,141 +1,282 @@
 <#
 .SYNOPSIS
-    Exports a certificate from the local store and converts it for Splunk use.
+    Exports a certificate from the local store in PEM format for Splunk use.
 
 .DESCRIPTION
-    This script exports a certificate (identified by thumbprint or subject) from the Windows certificate store
-    to a PFX file, then uses OpenSSL to convert it into PEM and KEY files compatible with Splunk.
-    It combines the certificate and private key into a single PEM file often used by Splunk Universal Forwarder.
+    This script exports a certificate (identified by thumbprint or Subject Alternative Name) from the Windows 
+    certificate store and converts it to a combined PEM file (certificate + private key) compatible with Splunk 
+    and Splunk Universal Forwarder.
+    
+    The script searches for certificates by:
+    - SAN (Subject Alternative Name) containing the hostname.fqdn
+    - Issued by the local Certificate Authority (detected via certutil)
+    - Private key marked as exportable
+    
+    Uses the NETS module Export-PfxToPem function to handle certificate conversion, supporting both 
+    RSA and ECC/ECDSA keys.
 
 .PARAMETER hostName
-    The hostname used in the certificate file names. Defaults to the local computer name.
+    The hostname to use in certificate search (SAN lookup). Defaults to the local computer name.
 
 .PARAMETER domainName
-    The domain name used in the DNS subject. Defaults to the current user's DNS domain.
-
-.PARAMETER certSubject
-    The subject string of the certificate to find (e.g. "CN=server.domain.com").
-
-.PARAMETER binPath
-    The path to the Splunk 'bin' directory containing openssl.exe. Defaults to standard Universal Forwarder path.
+    The domain name to use in certificate search (fqdn = hostname.domainName). Defaults to the current user's DNS domain.
 
 .PARAMETER certPass
-    A SecureString containing the password for the PFX and private key. If omitted, the script tries to fetch it from a Key Vault or prompts.
+    A SecureString containing the password for the PFX and private key. If omitted, the script tries to fetch 
+    it from Azure Key Vault using Managed Identity or prompts interactively.
 
 .PARAMETER certStore
     The certificate store path to search. Defaults to "Cert:\LocalMachine\My".
 
 .PARAMETER certPath
-    The local directory where the exported certificate files will be stored. Defaults to the current location.
+    The local directory where the exported combined PEM file will be saved. Defaults to the current location.
 
 .PARAMETER Thumbprint
-    Explicit thumbprint of the certificate to export. If omitted, the script searches by subject.
+    Optional. Explicit thumbprint of the certificate to export. If provided, bypasses SAN/CA/exportable checks 
+    and exports that specific certificate directly.
+
+.PARAMETER CAName
+    Optional. The CA (Certificate Authority) name to match against certificate issuer. 
+    If not specified, attempts to auto-detect from certutil -dump output.
 
 .EXAMPLE
-    $pass = Read-Host -AsSecureString
-    .\Export-SplunkCert.ps1 -Thumbprint "ABC123DEF..." -certPass $pass -certPath "C:\SplunkCerts"
-    Exports the specific certificate and saves Splunk-ready files to the specified path.
+    .\Export-SplunkCert.ps1 -certPath "C:\Splunk\etc\auth" -certPass (Read-Host -AsSecureString)
+    Searches for certificate with current hostname in SAN, issued by local CA, and exports to combined PEM.
+
+.EXAMPLE
+    .\Export-SplunkCert.ps1 -Thumbprint "ABC123DEF..." -certPass (Read-Host -AsSecureString) -certPath "C:\SplunkCerts"
+    Exports the specified certificate by thumbprint directly to combined PEM format.
 #>
 param (
     [Parameter()][ValidateNotNullOrEmpty()][string]$hostName = $env:COMPUTERNAME.ToUpper(),
     [Parameter()][ValidateNotNullOrEmpty()][string]$domainName = $env:USERDNSDOMAIN,
-    [Parameter()][ValidateNotNullOrEmpty()][string]$certSubject = "CN=$hostName.$domainName",
-    [Parameter()][ValidateNotNullOrEmpty()][string]$binPath = "C:\Program Files\SplunkUniversalForwarder\bin",
     [Parameter()][ValidateNotNullOrEmpty()][SecureString]$certPass,
     [Parameter()][ValidateNotNullOrEmpty()][string]$certStore = "Cert:\LocalMachine\My",
     [Parameter()][ValidateNotNullOrEmpty()][string]$certPath = (Get-Location).Path,
-    [Parameter()][string]$Thumbprint = ""
+    [Parameter()][string]$Thumbprint = "",
+    [Parameter()][string]$CAName = ""
 )
 
-$netsModuleManifest = Join-Path $PSScriptRoot "..\nets_module\NETS.psd1"
-if (-not (Test-Path $netsModuleManifest)) {
-    throw "NETS module manifest not found at: $netsModuleManifest"
-}
-Import-Module $netsModuleManifest -Force -ErrorAction Stop
+# Import NETS module utilities when available.
+$netsPath = "C:\NETS\scripts\nets_module\NETS.psd1"
 
-# Ensure Az module is available (required for Key Vault integration)
-Check-AzModule
-
-# Attempt to fetch certificate password from Azure Key Vault using Managed Identity.
-# This requires the script to run in a context with Managed Identity enabled (e.g., Azure VM/VMSS).
-# The IMDS endpoint (169.254.169.254) is used to obtain an OAuth token for US Government Cloud.
-if (-not $certPass) {
+$netsImported = $false
+if (Test-Path $netsPath) {
     try {
-        Write-Host "Attempting to fetch certificate password from Azure Key Vault..."
-        $keyVaulttoken = Invoke-RestMethod -Uri 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.usgovcloudapi.net' -Method GET -Headers @{Metadata = "true" }
-        $headers = @{"Authorization" = "Bearer $($keyVaulttoken.access_token)" }
-        # Hardcoded Key Vault reference: idc-kv-test/SplunkCertPass
-        $KeyVaultSecret = Invoke-RestMethod -Uri 'https://idc-kv-test.vault.usgovcloudapi.net/secrets/SplunkCertPass/2640ee5e59334d3ea962dce839318e7d?api-version=7.1' -Headers $headers
-        $certPass = ConvertTo-SecureString $KeyVaultSecret.value -AsPlainText -Force
-        Write-Host "Certificate password retrieved from Key Vault."
+        Import-Module $netsPath -Force -ErrorAction Stop
+        $netsImported = $true
     }
     catch {
-        Write-Warning "Failed to fetch certificate password from Key Vault. Falling back to interactive prompt."
-        Write-Warning "Ensure Managed Identity is enabled and Key Vault secret exists: https://idc-kv-test.vault.usgovcloudapi.net/secrets/SplunkCertPass"
+    }
+}
+
+if (-not $netsImported) {
+    try {
+        Import-Module NETS -Force -ErrorAction Stop
+        $netsImported = $true
+    }
+    catch {
+    }
+}
+
+if (-not $netsImported) {
+    Write-Error "NETS module failed to load. Ensure it is installed at C:\NETS\scripts\nets_module or in PSModulePath."
+    exit 1
+}
+
+# Check if Az module is available for Key Vault integration
+$azAvailable = Check-AzModule -Quiet
+
+# Attempt to fetch certificate password from Azure Key Vault using Managed Identity if not provided
+if (-not $certPass) {
+    if ($azAvailable) {
+        try {
+            Write-Host "Attempting to fetch certificate password from Azure Key Vault..."
+            $keyVaulttoken = Invoke-RestMethod -Uri 'http://169.254.169.254/metadata/identity/oauth2/token?api-version=2018-02-01&resource=https%3A%2F%2Fvault.usgovcloudapi.net' -Method GET -Headers @{Metadata = "true" } -TimeoutSec 5
+            $headers = @{"Authorization" = "Bearer $($keyVaulttoken.access_token)" }
+            # Hardcoded Key Vault reference: idc-kv-test/SplunkCertPass
+            $KeyVaultSecret = Invoke-RestMethod -Uri 'https://idc-kv-test.vault.usgovcloudapi.net/secrets/SplunkCertPass/2640ee5e59334d3ea962dce839318e7d?api-version=7.1' -Headers $headers -TimeoutSec 5
+            $certPass = ConvertTo-SecureString $KeyVaultSecret.value -AsPlainText -Force
+            Write-Host "Certificate password retrieved from Key Vault." -ForegroundColor Green
+        }
+        catch {
+            Write-Warning "Failed to fetch certificate password from Key Vault. Falling back to interactive prompt."
+            $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
+        }
+    }
+    else {
+        Write-Host "Azure module not available. Prompting for certificate password..." -ForegroundColor Yellow
         $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
     }
 }
 
-# Convert SecureString for use
-$plainPass = ConvertTo-PlainText $certPass
+# Auto-detect CA name from certutil if not provided
+if (-not $CAName) {
+    try {
+        $caLine = certutil -dump 2>$null | Select-String 'Config:\s+"([^"]+)"' | Select-Object -First 1
+        if ($caLine -and $caLine.Matches) { 
+            $CAName = $caLine.Matches[0].Groups[1].Value
+            Write-Verbose "Detected CA: $CAName"
+        }
+    }
+    catch {
+        Write-Warning "Failed to detect CA name via certutil. Certificate issuer matching will be limited."
+    }
+}
 
-# Define file names
-$pfxFile = "$certPath\$hostName`_Splunk.pfx"
-$keyFile = "$certPath\$hostName`_Splunk.key"
-$pemFile = "$certPath\$hostName`_Splunk.pem"
-$combined = "$certPath\$hostName`_Splunk2.pem"
+# Define combined output file name
+$combined = Join-Path -Path $certPath -ChildPath "$hostName`_Splunk.pem"
 
 # Create certificate path if it doesn't exist
 if (!(Test-Path $certPath)) {
-    New-Item -ItemType Directory -Path $certPath | Out-Null
+    New-Item -ItemType Directory -Path $certPath -Force | Out-Null
 }
+
+# Build the SAN string to search for (hostname.domainName format)
+$sanHostname = "$hostName.$domainName"
+Write-Verbose "Searching for certificate with SAN: dns=$sanHostname"
+Write-Verbose "Searching for certificate issued by CA: $CAName"
+Write-Verbose "Searching for certificate with exportable private key"
+Write-Verbose "Certificate store: $certStore"
 
 if (-not $Thumbprint) {
-    # Find the certificate by Subject
-    $cert = Get-ChildItem -Path $certStore | Where-Object { $_.Subject -eq $certSubject } | Sort-Object NotAfter -Descending | Select-Object -First 1
-    if (-not $cert) {
-        throw "Could not find a certificate matching subject '$certSubject' in store '$certStore'. Please provide -Thumbprint explicitly."
+    # Find the certificate by SAN (Subject Alternative Name), CA issuer, and exportable private key
+    $allCerts = @(Get-ChildItem -Path $certStore -ErrorAction SilentlyContinue | 
+        Where-Object { $_.HasPrivateKey })
+    
+    if (-not $allCerts) {
+        throw "No certificates with private keys found in store '$certStore'"
     }
-    $Thumbprint = $cert.Thumbprint
-    Write-Host "Found certificate with Thumbprint: $Thumbprint"
-}
-
-# Export PFX
-Get-ChildItem -Path $certStore | Where-Object { $_.Thumbprint -eq $Thumbprint } |
-Export-PfxCertificate -FilePath $pfxFile -Password $certPass
-
-# Convert PFX to PEM and KEY formats using OpenSSL.
-# -clcerts -nokeys: Extracts the certificate chain without the private key
-# -nocerts: Extracts the private key without the certificate
-& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$plainPass -clcerts -nokeys -out $pemFile
-& "$binPath\openssl.exe" pkcs12 -in $pfxFile -passin pass:$plainPass -nocerts -out $keyFile -passout pass:$plainPass
-
-# Remove unnecessary OpenSSL header comments from PEM files.
-# Splunk expects clean PEM/key files without metadata headers for proper parsing.
-foreach ($file in @($pemFile, $keyFile)) {
-    if (Test-Path $file) {
-        $content = Get-Content $file
-        # Find the first "-----BEGIN" marker, which indicates start of actual PEM data
-        $start = ($content | Select-String "-----BEGIN").LineNumber
-        if ($start) {
-            # Skip all lines before the BEGIN marker (removes OpenSSL metadata/comments)
-            $cleaned = $content | Select-Object -Skip ($start - 1)
-            Set-Content -Path $file -Value $cleaned
+    
+    Write-Verbose "Found $($allCerts.Count) certificate(s) with private keys in store"
+    
+    $cert = $null
+    foreach ($c in $allCerts) {
+        Write-Verbose "Checking certificate: Subject=$($c.Subject), Thumbprint=$($c.Thumbprint)"
+        
+        # Check if SAN extension contains the hostname
+        $sanExtension = $c.Extensions | Where-Object { $_.Oid.FriendlyName -eq "Subject Alternative Name" }
+        if (-not $sanExtension) {
+            Write-Verbose "  - No SAN extension found, skipping"
+            continue
+        }
+        
+        # Parse SAN extension to check for dns=$sanHostname
+        $sanValue = $sanExtension.Format($false)
+        if ($sanValue -notmatch "DNS Name=$sanHostname") {
+            Write-Verbose "  - SAN does not contain dns=$sanHostname. SAN=$sanValue"
+            continue
+        }
+        
+        Write-Verbose "  - SAN matches: dns=$sanHostname"
+        
+        # Check if issued by the local CA (if CAName was detected)
+        if ($CAName) {
+            if ($c.Issuer -notmatch [regex]::Escape($CAName)) {
+                Write-Verbose "  - Issuer does not match CA: Issuer=$($c.Issuer)"
+                continue
+            }
+            Write-Verbose "  - Issuer matches CA: $CAName"
         }
         else {
-            Write-Host "Warning: BEGIN marker not found in $file. File may not be valid PEM format."
+            Write-Verbose "  - CA name not detected; skipping issuer check"
         }
+        
+        # Verify private key is exportable
+        try {
+            # Try to export the private key - if it doesn't have the exportable flag, this may fail
+            $keyInfo = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($c, (ConvertTo-PlainText $certPass), [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::Exportable)
+            if ($keyInfo.PrivateKey -eq $null -and $keyInfo.GetRSAPrivateKey() -eq $null -and $keyInfo.GetECDsaPrivateKey() -eq $null) {
+                Write-Verbose "  - Private key not exportable"
+                continue
+            }
+            Write-Verbose "  - Private key is exportable"
+        }
+        catch {
+            Write-Verbose "  - Error checking private key exportability: $($_.Exception.Message)"
+            continue
+        }
+        
+        # Found a matching certificate
+        $cert = $c
+        Write-Verbose "  ✓ Certificate matches all criteria"
+        break
     }
-    else {
-        Write-Warning "File not found: $file"
+    
+    if (-not $cert) {
+        $certCount = $allCerts.Count
+        throw "Could not find a certificate in store '$certStore' matching ALL criteria:`n" +
+              "  - SAN contains: dns=$sanHostname`n" +
+              "  - Issued by: $CAName`n" +
+              "  - Private key exportable`n" +
+              "Please verify the certificate setup or provide -Thumbprint explicitly.`n" +
+              "Found $certCount certificate(s) with private keys; none matched all criteria."
     }
+    
+    $Thumbprint = $cert.Thumbprint
+    Write-Host "Found certificate with Thumbprint: $Thumbprint" -ForegroundColor Green
+    Write-Host "Subject: $($cert.Subject)" -ForegroundColor Green
+    Write-Host "Issued by: $($cert.Issuer)" -ForegroundColor Green
 }
 
-# Combine PEM and key
-Set-Content -Path $combined -Value (Get-Content $pemFile)
-Add-Content -Path $combined -Value (Get-Content $keyFile)
+# Get the certificate by thumbprint for export
+$certToExport = Get-ChildItem -Path $certStore | Where-Object { $_.Thumbprint -eq $Thumbprint } | 
+    Select-Object -First 1
 
-# Remove Files
-Remove-Item -Path "$certPath\$hostName`_Splunk.pfx" -Force -ErrorAction SilentlyContinue
+if (-not $certToExport) {
+    throw "Certificate with thumbprint '$Thumbprint' not found in store '$certStore'"
+}
 
-Write-Host "PEM file successfully created at: $combined"
+# Create temporary directory for PEM files
+$tempDir = Join-Path -Path $env:TEMP -ChildPath "splunk_cert_$([System.Guid]::NewGuid())"
+New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
+
+try {
+    # Create temporary PFX file for Export-PfxToPem
+    $tempPfxPath = Join-Path -Path $tempDir -ChildPath "temp.pfx"
+    $tempKeyPath = Join-Path -Path $tempDir -ChildPath "temp.key.pem"
+    $tempCertPath = Join-Path -Path $tempDir -ChildPath "temp.cert.pem"
+    
+    Write-Verbose "Exporting certificate to temporary PFX: $tempPfxPath"
+    $certToExport | Export-PfxCertificate -FilePath $tempPfxPath -Password $certPass -Force | Out-Null
+    
+    Write-Verbose "Converting PFX to PEM format using NETS Export-PfxToPem..."
+    $exportResult = Export-PfxToPem -PfxPath $tempPfxPath `
+                                    -PfxPassword $certPass `
+                                    -OutputKeyPath $tempKeyPath `
+                                    -OutputCertPath $tempCertPath `
+                                    -ExportUnencrypted
+    
+    if (-not $exportResult.Success) {
+        throw "Failed to export certificate: $($exportResult | ConvertTo-Json)"
+    }
+    
+    Write-Verbose "PEM export successful"
+    Write-Verbose "  Key: $($exportResult.KeyPath)"
+    Write-Verbose "  Cert: $($exportResult.CertPath)"
+    
+    # Read the key and certificate files
+    Write-Verbose "Reading exported PEM files..."
+    $keyContent = Get-Content -Path $tempKeyPath -Raw
+    $certContent = Get-Content -Path $tempCertPath -Raw
+    
+    # Combine certificate and key into single PEM file (cert first, then key)
+    Write-Verbose "Combining certificate and key into single PEM file..."
+    $combinedContent = $certContent + $keyContent
+    
+    # Write the combined file
+    Set-Content -Path $combined -Value $combinedContent -Encoding ASCII -Force
+    Write-Host "Combined PEM file created successfully: $combined" -ForegroundColor Green
+    Write-Host "File size: $((Get-Item $combined).Length) bytes" -ForegroundColor Green
+}
+catch {
+    Write-Error "Error during certificate export and conversion: $_"
+    throw
+}
+finally {
+    # Clean up temporary directory
+    if (Test-Path $tempDir) {
+        Write-Verbose "Cleaning up temporary directory: $tempDir"
+        Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue
+    }
+}
