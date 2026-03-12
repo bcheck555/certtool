@@ -217,7 +217,7 @@ if (-not $Thumbprint) {
         # so we just do a basic check here. The export process is the real validation.
         try {
             # Basic check: ensure the certificate has a usable private key
-            if ($c.PrivateKey -eq $null -and $c.GetRSAPrivateKey() -eq $null -and $c.GetECDsaPrivateKey() -eq $null) {
+            if ($null -eq $c.PrivateKey -and $null -eq $c.GetRSAPrivateKey() -and $null -eq $c.GetECDsaPrivateKey()) {
                 Write-Verbose "  - Private key not available"
                 Write-Host "    FAILS exportable key check: No private key available" -ForegroundColor DarkYellow
                 continue
