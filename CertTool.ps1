@@ -58,33 +58,6 @@ param (
     [Parameter()][switch]$GenerateOnly
 )
 
-# Import NETS module utilities when available.
-$netsPath = "C:\NETS\scripts\nets_module\NETS.psd1"
-
-$netsImported = $false
-if (Test-Path $netsPath) {
-    try {
-        Import-Module $netsPath -Force -ErrorAction Stop
-        $netsImported = $true
-    }
-    catch {
-    }
-}
-
-if (-not $netsImported) {
-    try {
-        Import-Module NETS -Force -ErrorAction Stop
-        $netsImported = $true
-    }
-    catch {
-    }
-}
-
-if (-not $netsImported) {
-    Write-Error "NETS module failed to load. Ensure it is installed at C:\NETS\scripts\nets_module or in PSModulePath."
-    exit 1
-}
-
 if (-not $caServer) {
     try {
         $caLine = certutil -dump 2>$null | Select-String 'Config:\s+"([^"]+)"' | Select-Object -First 1

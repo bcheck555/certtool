@@ -84,6 +84,23 @@ if (-not $netsImported) {
     exit 1
 }
 
+# Validate that all NETS commands used by this script are available.
+$requiredNetsCommands = @(
+    'Test-AzModule',
+    'Export-PfxToPem'
+)
+
+$missingNetsCommands = @(
+    $requiredNetsCommands | Where-Object {
+        -not (Get-Command -Name $_ -ErrorAction SilentlyContinue)
+    }
+)
+
+if ($missingNetsCommands.Count -gt 0) {
+    Write-Error "NETS module is missing required command(s): $($missingNetsCommands -join ', '). Verify module version and exports."
+    exit 1
+}
+
 # Check if Az module is available for Key Vault integration
 $azAvailable = Test-AzModule -Quiet
 
