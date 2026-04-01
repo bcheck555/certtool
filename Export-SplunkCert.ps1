@@ -301,6 +301,11 @@ try {
     Set-Content -Path $combined -Value $combinedContent -Encoding ASCII -Force
     Write-Host "Combined PEM file created successfully: $combined" -ForegroundColor Green
     Write-Host "File size: $((Get-Item $combined).Length) bytes" -ForegroundColor Green
+
+    # Write separate key file
+    $keyOutput = Join-Path -Path $certPath -ChildPath "$hostName`_Splunk.key"
+    Set-Content -Path $keyOutput -Value $keyContent -Encoding ASCII -Force
+    Write-Host "Key file created successfully: $keyOutput" -ForegroundColor Green
 }
 catch {
     Write-Error "Error during certificate export and conversion: $_"

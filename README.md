@@ -7,7 +7,7 @@ A collection of PowerShell scripts to automate certificate acquisition from a Mi
 - **Automated Certificate Request**: `CertTool.ps1` handles INF/CSR generation and submission to an Enterprise CA.
 - **Offline Mode**: Generate CSRs even when the CA is unreachable for manual submission.
 - **Splunk Optimization**: `Export-SplunkCert.ps1` converts Windows certificates into PEM/KEY formats with sanitized headers for Splunk.
-- **Universal Forwarder Support**: Automatically combines certificates and keys into the `_Splunk2.pem` format.
+- **Dual Output**: Produces both a combined `_Splunk.pem` (cert + key) and a separate `_Splunk.key` for use with `web.conf`.
 
 ## 🛠️ Prerequisites
 
@@ -69,10 +69,9 @@ For automatic retrieval, ensure:
 
 Files are saved in the specified `-certPath`:
 
-- `hostname.inf` / `hostname.csr`: Request metadata and CSR.
-- `hostname_Splunk.pfx`: Temporary PFX export.
-- `hostname_Splunk.pem` / `hostname_Splunk.key`: Individual cert and key.
-- `hostname_Splunk2.pem`: Combined cert + key for Splunk.
+- `hostname.inf` / `hostname.csr`: Request metadata and CSR (temporary, cleaned up after submission).
+- `hostname_Splunk.pem`: Combined cert + key PEM for use with `serverCert` in Splunk conf files.
+- `hostname_Splunk.key`: Separate unencrypted key file for use with `privKeyPath` in `web.conf`.
 
 ## ⚠️ Notes
 
