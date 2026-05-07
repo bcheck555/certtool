@@ -12,7 +12,7 @@
     - Issued by the local Certificate Authority (detected via certutil)
     - Private key marked as exportable
     
-    Uses the NETS module Export-PfxToPem function to handle certificate conversion, supporting both 
+    Uses the local Export-PfxToPem helper to handle certificate conversion, supporting both
     RSA and ECC/ECDSA keys.
 
 .PARAMETER hostName
@@ -57,47 +57,24 @@ param (
     [Parameter()][string]$CAName = ""
 )
 
-# Import NETS module utilities when available.
-$netsPath = "C:\NETS\scripts\nets_module\NETS.psd1"
+# Import local CertTool helpers.
+$certToolHelperPath = Join-Path $PSScriptRoot "CertTool.Helpers.psm1"
+Import-Module $certToolHelperPath -Force -ErrorAction Stop
 
-$netsImported = $false
-if (Test-Path $netsPath) {
-    try {
-        Import-Module $netsPath -Force -ErrorAction Stop
-        $netsImported = $true
-    }
-    catch {
-    }
-}
-
-if (-not $netsImported) {
-    try {
-        Import-Module NETS -Force -ErrorAction Stop
-        $netsImported = $true
-    }
-    catch {
-    }
-}
-
-if (-not $netsImported) {
-    Write-Error "NETS module failed to load. Ensure it is installed at C:\NETS\scripts\nets_module or in PSModulePath."
-    exit 1
-}
-
-# Validate that all NETS commands used by this script are available.
-$requiredNetsCommands = @(
+# Validate that all local helper commands used by this script are available.
+$requiredLocalCommands = @(
     'Test-AzModule',
     'Export-PfxToPem'
 )
 
-$missingNetsCommands = @(
-    $requiredNetsCommands | Where-Object {
+$missingLocalCommands = @(
+    $requiredLocalCommands | Where-Object {
         -not (Get-Command -Name $_ -ErrorAction SilentlyContinue)
     }
 )
 
-if ($missingNetsCommands.Count -gt 0) {
-    Write-Error "NETS module is missing required command(s): $($missingNetsCommands -join ', '). Verify module version and exports."
+if ($missingLocalCommands.Count -gt 0) {
+    Write-Error "CertTool helper module is missing required command(s): $($missingLocalCommands -join ', ')."
     exit 1
 }
 
