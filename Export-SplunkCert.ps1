@@ -280,7 +280,6 @@ try {
     $tempPfxPath = Join-Path -Path $tempDir -ChildPath "temp.pfx"
     $tempKeyPath = Join-Path -Path $tempDir -ChildPath "temp.key.pem"
     $tempCertPath = Join-Path -Path $tempDir -ChildPath "temp.cert.pem"
-    $tempPassPath = Join-Path -Path $tempDir -ChildPath "temp.pass"
     
     Write-Verbose "Exporting certificate to temporary PFX: $tempPfxPath"
     $certToExport | Export-PfxCertificate -FilePath $tempPfxPath -Password $certPass -Force | Out-Null
@@ -294,32 +293,50 @@ try {
         try {
             $BSTR = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($certPass)
             $plainCertPass = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($BSTR)
-            [System.IO.File]::WriteAllText($tempPassPath, $plainCertPass, [System.Text.Encoding]::ASCII)
+
+            $previousPfxPass = $env:CERTTOOL_OPENSSL_PFX_PASS
+            $previousKeyPass = $env:CERTTOOL_OPENSSL_KEY_PASS
+            $env:CERTTOOL_OPENSSL_PFX_PASS = $plainCertPass
+            $env:CERTTOOL_OPENSSL_KEY_PASS = $plainCertPass
+
+            Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
+                'pkcs12',
+                '-in', $tempPfxPath,
+                '-clcerts',
+                '-nokeys',
+                '-out', $tempCertPath,
+                '-passin', 'env:CERTTOOL_OPENSSL_PFX_PASS'
+            )
+
+            Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
+                'pkcs12',
+                '-in', $tempPfxPath,
+                '-nocerts',
+                '-out', $tempKeyPath,
+                '-passin', 'env:CERTTOOL_OPENSSL_PFX_PASS',
+                '-passout', 'env:CERTTOOL_OPENSSL_KEY_PASS'
+            )
         }
         finally {
             if ($BSTR -ne [IntPtr]::Zero) {
                 [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($BSTR)
             }
+            if ($null -eq $previousPfxPass) {
+                Remove-Item Env:\CERTTOOL_OPENSSL_PFX_PASS -ErrorAction SilentlyContinue
+            }
+            else {
+                $env:CERTTOOL_OPENSSL_PFX_PASS = $previousPfxPass
+            }
+            if ($null -eq $previousKeyPass) {
+                Remove-Item Env:\CERTTOOL_OPENSSL_KEY_PASS -ErrorAction SilentlyContinue
+            }
+            else {
+                $env:CERTTOOL_OPENSSL_KEY_PASS = $previousKeyPass
+            }
             Remove-Variable -Name plainCertPass -ErrorAction SilentlyContinue
+            Remove-Variable -Name previousPfxPass -ErrorAction SilentlyContinue
+            Remove-Variable -Name previousKeyPass -ErrorAction SilentlyContinue
         }
-
-        Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
-            'pkcs12',
-            '-in', $tempPfxPath,
-            '-clcerts',
-            '-nokeys',
-            '-out', $tempCertPath,
-            '-passin', "file:$tempPassPath"
-        )
-
-        Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
-            'pkcs12',
-            '-in', $tempPfxPath,
-            '-nocerts',
-            '-out', $tempKeyPath,
-            '-passin', "file:$tempPassPath",
-            '-passout', "file:$tempPassPath"
-        )
     }
     else {
         Write-Host "OpenSSL not found; using PowerShell conversion." -ForegroundColor Yellow
