@@ -13,7 +13,7 @@ A collection of PowerShell scripts to automate certificate acquisition from a Mi
 
 - **PowerShell 5.1+**
 - **Microsoft Enterprise CA** (for online mode in `CertTool.ps1`)
-- **OpenSSL** (included with Splunk/Universal Forwarder, required for `Export-SplunkCert.ps1`)
+- **OpenSSL** (included with Splunk/Universal Forwarder; `Export-SplunkCert.ps1` uses it when found and falls back to PowerShell conversion)
 - **NETS PowerShell Module** (expected at `C:\NETS\scripts\nets_module` or in PSModulePath)
 - **Azure Managed Identity** (required for automatic Key Vault password retrieval in `Export-SplunkCert.ps1`)
   - Falls back to interactive prompt if Key Vault is unreachable
@@ -70,8 +70,8 @@ For automatic retrieval, ensure:
 Files are saved in the specified `-certPath`:
 
 - `hostname.inf` / `hostname.csr`: Request metadata and CSR (temporary, cleaned up after submission).
-- `hostname_Splunk.pem`: Combined cert + key PEM for use with `serverCert` in Splunk conf files.
-- `hostname_Splunk.key`: Separate unencrypted key file for use with `privKeyPath` in `web.conf`.
+- `hostname_Splunk.pem`: Combined cert + encrypted key PEM for use with `serverCert` in Splunk conf files.
+- `hostname_Splunk.key`: Separate encrypted key file for use with `privKeyPath` in `web.conf`.
 
 ## ⚠️ Notes
 

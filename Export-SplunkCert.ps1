@@ -78,6 +78,40 @@ if ($missingLocalCommands.Count -gt 0) {
     exit 1
 }
 
+function Resolve-OpenSslPath {
+    [CmdletBinding()]
+    param()
+
+    $defaultOpenSslPaths = @(
+        'D:\splunk\bin\openssl.exe',
+        'C:\Program Files\SplunkUniversalForwarder\bin\openssl.exe'
+    )
+
+    foreach ($openSslPath in $defaultOpenSslPaths) {
+        if (Test-Path -Path $openSslPath -PathType Leaf) {
+            return $openSslPath
+        }
+    }
+
+    return $null
+}
+
+function Invoke-OpenSslPkcs12 {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [string]$OpenSslPath,
+
+        [Parameter(Mandatory=$true)]
+        [string[]]$Arguments
+    )
+
+    $output = & $OpenSslPath @Arguments 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "OpenSSL failed with exit code $LASTEXITCODE`: $($output -join [Environment]::NewLine)"
+    }
+}
+
 # Check if Az module is available for Key Vault integration
 $azAvailable = Test-AzModule -Quiet
 
@@ -246,24 +280,64 @@ try {
     $tempPfxPath = Join-Path -Path $tempDir -ChildPath "temp.pfx"
     $tempKeyPath = Join-Path -Path $tempDir -ChildPath "temp.key.pem"
     $tempCertPath = Join-Path -Path $tempDir -ChildPath "temp.cert.pem"
+    $tempPassPath = Join-Path -Path $tempDir -ChildPath "temp.pass"
     
     Write-Verbose "Exporting certificate to temporary PFX: $tempPfxPath"
     $certToExport | Export-PfxCertificate -FilePath $tempPfxPath -Password $certPass -Force | Out-Null
-    
-    Write-Verbose "Converting PFX to PEM format using NETS Export-PfxToPem..."
-    $exportResult = Export-PfxToPem -PfxPath $tempPfxPath `
-                                    -PfxPassword $certPass `
-                                    -OutputKeyPath $tempKeyPath `
-                                    -OutputCertPath $tempCertPath `
-                                    -ExportUnencrypted
-    
-    if (-not $exportResult.Success) {
-        throw "Failed to export certificate: $($exportResult | ConvertTo-Json)"
+
+    $openSslPath = Resolve-OpenSslPath
+    if ($openSslPath) {
+        Write-Host "Using OpenSSL conversion: $openSslPath" -ForegroundColor Green
+        Write-Verbose "Converting PFX to PEM format using OpenSSL..."
+
+        $BSTR = [IntPtr]::Zero
+        try {
+            $BSTR = [System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($certPass)
+            $plainCertPass = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto($BSTR)
+            [System.IO.File]::WriteAllText($tempPassPath, $plainCertPass, [System.Text.Encoding]::ASCII)
+        }
+        finally {
+            if ($BSTR -ne [IntPtr]::Zero) {
+                [System.Runtime.InteropServices.Marshal]::ZeroFreeBSTR($BSTR)
+            }
+            Remove-Variable -Name plainCertPass -ErrorAction SilentlyContinue
+        }
+
+        Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
+            'pkcs12',
+            '-in', $tempPfxPath,
+            '-clcerts',
+            '-nokeys',
+            '-out', $tempCertPath,
+            '-passin', "file:$tempPassPath"
+        )
+
+        Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
+            'pkcs12',
+            '-in', $tempPfxPath,
+            '-nocerts',
+            '-out', $tempKeyPath,
+            '-passin', "file:$tempPassPath",
+            '-passout', "file:$tempPassPath"
+        )
     }
-    
-    Write-Verbose "PEM export successful"
-    Write-Verbose "  Key: $($exportResult.KeyPath)"
-    Write-Verbose "  Cert: $($exportResult.CertPath)"
+    else {
+        Write-Host "OpenSSL not found; using PowerShell conversion." -ForegroundColor Yellow
+        Write-Verbose "Converting PFX to PEM format using NETS Export-PfxToPem..."
+        $exportResult = Export-PfxToPem -PfxPath $tempPfxPath `
+                                        -PfxPassword $certPass `
+                                        -OutputKeyPath $tempKeyPath `
+                                        -OutputCertPath $tempCertPath `
+                                        -KeyPassword $certPass
+        
+        if (-not $exportResult.Success) {
+            throw "Failed to export certificate: $($exportResult | ConvertTo-Json)"
+        }
+        
+        Write-Verbose "PEM export successful"
+        Write-Verbose "  Key: $($exportResult.KeyPath)"
+        Write-Verbose "  Cert: $($exportResult.CertPath)"
+    }
     
     # Read the key and certificate files
     Write-Verbose "Reading exported PEM files..."
