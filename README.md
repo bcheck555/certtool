@@ -55,7 +55,7 @@ Once the certificate is in the local store, use this script to export it for Spl
     -certPath "C:\SplunkCerts"
 ```
 
-**Note:** This script requires a private key password. It attempts to fetch one from Azure Key Vault (`idc-kv-test`) using Managed Identity. If the Key Vault is unreachable or the system lacks Managed Identity, it will prompt you interactively.
+**Note:** If no password is provided, this script attempts to fetch one from Azure Key Vault (`idc-kv-test`) using Managed Identity. If the Key Vault is unreachable or the system lacks Managed Identity, it will prompt you interactively. The PFX export always uses a password. To export the private key PEM without encryption, pass `-ExportUnencryptedKey`.
 
 For automatic retrieval, ensure:
 
@@ -70,8 +70,8 @@ For automatic retrieval, ensure:
 Files are saved in the specified `-certPath`:
 
 - `hostname.inf` / `hostname.csr`: Request metadata and CSR (temporary, cleaned up after submission).
-- `hostname_Splunk.pem`: Combined cert + encrypted key PEM for use with `serverCert` in Splunk conf files.
-- `hostname_Splunk.key`: Separate encrypted key file for use with `privKeyPath` in `web.conf`.
+- `hostname_Splunk.pem`: Combined cert + key PEM for use with `serverCert` in Splunk conf files.
+- `hostname_Splunk.key`: Separate key file for use with `privKeyPath` in `web.conf`.
 
 ## ⚠️ Notes
 

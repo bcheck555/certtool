@@ -22,8 +22,11 @@
     The domain name to use in certificate search (fqdn = hostname.domainName). Defaults to the current user's DNS domain.
 
 .PARAMETER certPass
-    A SecureString containing the password for the PFX and private key. If omitted, the script tries to fetch 
+    A SecureString containing the password for the PFX and private key. If omitted, the script tries to fetch
     it from Azure Key Vault using Managed Identity or prompts interactively.
+
+.PARAMETER ExportUnencryptedKey
+    Optional. Exports the private key PEM without encryption. The PFX export still requires and uses certPass.
 
 .PARAMETER certStore
     The certificate store path to search. Defaults to "Cert:\LocalMachine\My".
@@ -54,8 +57,19 @@ param (
     [Parameter()][ValidateNotNullOrEmpty()][string]$certStore = "Cert:\LocalMachine\My",
     [Parameter()][ValidateNotNullOrEmpty()][string]$certPath = (Get-Location).Path,
     [Parameter()][string]$Thumbprint = "",
-    [Parameter()][string]$CAName = ""
+    [Parameter()][string]$CAName = "",
+    [Parameter()][switch]$ExportUnencryptedKey
 )
+
+function Test-BlankSecureString {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory=$true)]
+        [SecureString]$SecureString
+    )
+
+    return ($SecureString.Length -eq 0)
+}
 
 # Import local CertTool helpers.
 $certToolHelperPath = Join-Path $PSScriptRoot "CertTool.Helpers.psm1"
@@ -115,8 +129,9 @@ function Invoke-OpenSslPkcs12 {
 # Check if Az module is available for Key Vault integration
 $azAvailable = Test-AzModule -Quiet
 
-# Attempt to fetch certificate password from Azure Key Vault using Managed Identity if not provided
-if (-not $certPass) {
+# Attempt to fetch certificate password from Azure Key Vault using Managed Identity if not provided.
+$certPassProvided = $PSBoundParameters.ContainsKey('certPass')
+if (-not $certPassProvided) {
     if ($azAvailable) {
         try {
             Write-Host "Attempting to fetch certificate password from Azure Key Vault..."
@@ -136,6 +151,14 @@ if (-not $certPass) {
         Write-Host "Azure module not available. Prompting for certificate password..." -ForegroundColor Yellow
         $certPass = Read-Host -Prompt "Enter a password for the private key" -AsSecureString
     }
+}
+
+if (Test-BlankSecureString -SecureString $certPass) {
+    throw "Certificate password cannot be blank. Provide a password for PFX export; use -ExportUnencryptedKey only to export the private key PEM unencrypted."
+}
+
+if ($ExportUnencryptedKey) {
+    Write-Host "ExportUnencryptedKey specified; exporting unencrypted private key PEM." -ForegroundColor Yellow
 }
 
 # Auto-detect CA name from certutil if not provided
@@ -297,7 +320,9 @@ try {
             $previousPfxPass = $env:CERTTOOL_OPENSSL_PFX_PASS
             $previousKeyPass = $env:CERTTOOL_OPENSSL_KEY_PASS
             $env:CERTTOOL_OPENSSL_PFX_PASS = $plainCertPass
-            $env:CERTTOOL_OPENSSL_KEY_PASS = $plainCertPass
+            if (-not $ExportUnencryptedKey) {
+                $env:CERTTOOL_OPENSSL_KEY_PASS = $plainCertPass
+            }
 
             Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
                 'pkcs12',
@@ -308,14 +333,22 @@ try {
                 '-passin', 'env:CERTTOOL_OPENSSL_PFX_PASS'
             )
 
-            Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments @(
+            $keyExportArgs = @(
                 'pkcs12',
                 '-in', $tempPfxPath,
                 '-nocerts',
                 '-out', $tempKeyPath,
-                '-passin', 'env:CERTTOOL_OPENSSL_PFX_PASS',
-                '-passout', 'env:CERTTOOL_OPENSSL_KEY_PASS'
+                '-passin', 'env:CERTTOOL_OPENSSL_PFX_PASS'
             )
+
+            if ($ExportUnencryptedKey) {
+                $keyExportArgs += '-nodes'
+            }
+            else {
+                $keyExportArgs += @('-passout', 'env:CERTTOOL_OPENSSL_KEY_PASS')
+            }
+
+            Invoke-OpenSslPkcs12 -OpenSslPath $openSslPath -Arguments $keyExportArgs
         }
         finally {
             if ($BSTR -ne [IntPtr]::Zero) {
@@ -341,11 +374,21 @@ try {
     else {
         Write-Host "OpenSSL not found; using PowerShell conversion." -ForegroundColor Yellow
         Write-Verbose "Converting PFX to PEM format using NETS Export-PfxToPem..."
-        $exportResult = Export-PfxToPem -PfxPath $tempPfxPath `
-                                        -PfxPassword $certPass `
-                                        -OutputKeyPath $tempKeyPath `
-                                        -OutputCertPath $tempCertPath `
-                                        -KeyPassword $certPass
+        $exportParams = @{
+            PfxPath        = $tempPfxPath
+            PfxPassword    = $certPass
+            OutputKeyPath  = $tempKeyPath
+            OutputCertPath = $tempCertPath
+        }
+
+        if ($ExportUnencryptedKey) {
+            $exportParams.ExportUnencrypted = $true
+        }
+        else {
+            $exportParams.KeyPassword = $certPass
+        }
+
+        $exportResult = Export-PfxToPem @exportParams
         
         if (-not $exportResult.Success) {
             throw "Failed to export certificate: $($exportResult | ConvertTo-Json)"

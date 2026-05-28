@@ -72,7 +72,7 @@ Main output:
 - `$hostName_Splunk.pem`
 - `$hostName_Splunk.key`
 
-If no password is passed, the script tries Azure Managed Identity plus Azure Government Key Vault first, then prompts interactively.
+If no password is passed, the script tries Azure Managed Identity plus Azure Government Key Vault first, then prompts interactively. The PFX export always uses a password. If `-ExportUnencryptedKey` is passed, the script exports an unencrypted private key PEM.
 
 ## Major Functions
 
@@ -288,4 +288,3 @@ The only long-running behavior is foreground polling in `CertTool.ps1`:
 - `CertTool.ps1` talks to the configured Microsoft CA through `certutil` and `certreq`.
 - `Export-SplunkCert.ps1` may call Azure IMDS and Azure Government Key Vault when `-certPass` is omitted.
 - No direct HTTP listener, socket server, or inbound network behavior exists.
-
