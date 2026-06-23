@@ -374,11 +374,32 @@ try {
     )
     $serviceStoppedByScript = $false
 
-    Invoke-Keytool -Path $keytoolPath -Arguments @(
-        '-list',
-        '-keystore', $keystorePath,
-        '-storepass:env', $keystorePasswordVariable
-    ) | Out-Null
+    $passwordResetDeadline = [DateTime]::UtcNow.AddSeconds(60)
+    $passwordResetApplied = $false
+    do {
+        $passwordCheck = Invoke-Keytool -Path $keytoolPath -Arguments @(
+            '-list',
+            '-keystore', $keystorePath,
+            '-storepass:env', $keystorePasswordVariable
+        ) -AllowFailure
+
+        if ($passwordCheck.ExitCode -eq 0) {
+            $passwordResetApplied = $true
+            break
+        }
+
+        $powerChuteService.Refresh()
+        if ($powerChuteService.Status -eq [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+            throw "PowerChute service '$serviceName' stopped before applying the new keystore password."
+        }
+
+        Start-Sleep -Seconds 2
+    } while ([DateTime]::UtcNow -lt $passwordResetDeadline)
+
+    if (-not $passwordResetApplied) {
+        throw "PowerChute did not apply the new keystore password within 60 seconds. Last keytool result: $($passwordCheck.Output)"
+    }
+
     Write-Host "PowerChute applied the new keystore password successfully." -ForegroundColor Green
 
     Write-Host "Stopping PowerChute service '$serviceName' for certificate import..." -ForegroundColor Yellow
