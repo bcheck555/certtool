@@ -79,15 +79,16 @@ Defaults:
 
 - `keytool.exe`: `C:\Program Files\APC\PowerChute\jre_x64\bin\keytool.exe`
 - Keystore: `C:\Program Files\APC\PowerChute\group1\keystore`
+- Configuration: `C:\Program Files\APC\PowerChute\group1\pcnsconfig.ini`
+- Windows service: `pcns1`
 - Destination alias: `powerchute`
 - Certificate friendly name: `5318008`
-- Current keystore password: PowerChute factory default `changeit`
 
-The script prompts separately for the temporary PFX password and a new PowerChute keystore password. Before importing, it validates the current password, creates a timestamped backup, and changes the keystore password. Use `-currentKeystorePass` if the keystore no longer uses the factory default. The new password must differ from the current password.
+The script prompts separately for the temporary PFX password, current PowerChute keystore password, and new PowerChute keystore password. Before importing, it validates the current password and creates timestamped backups of the keystore and `pcnsconfig.ini`. It stops `pcns1`, changes the keystore password, imports and verifies the certificate, updates the `KeystorePassword` setting in `pcnsconfig.ini`, and restarts the service. The new password must differ from the current password.
 
 It then replaces the configured alias, verifies the imported private-key entry and certificate thumbprint, and deletes the certificate from the Windows certificate store. See the [PowerChute Network Shutdown software manual](https://se.my.site.com/ckmContent/sfc/servlet.shepherd/document/download/069Kj00000b5jR7IAI) for the vendor procedure.
 
-Use `-KeepCertificate` to retain the Windows certificate or `-SkipBackup` to suppress the keystore backup. The script does not restart PowerChute; restart its service after a successful import.
+Use `-KeepCertificate` to retain the Windows certificate or `-SkipBackup` to suppress both backups. When backups exist, a failure after service shutdown restores the keystore and configuration before restarting PowerChute.
 
 ---
 

@@ -29,9 +29,7 @@
     New password for the PowerChute Java keystore. Prompts securely when omitted.
 
 .PARAMETER currentKeystorePass
-    Current password for the PowerChute Java keystore. Defaults to the factory
-    password "changeit". Supply this parameter when the keystore password was
-    previously changed.
+    Current password for the PowerChute Java keystore. Prompts securely when omitted.
 
 .PARAMETER certStore
     Windows certificate store path. Defaults to Cert:\LocalMachine\My.
@@ -50,6 +48,13 @@
 
 .PARAMETER keystorePath
     Full path to the existing PowerChute Java keystore.
+
+.PARAMETER configPath
+    Full path to pcnsconfig.ini. The KeystorePassword setting is updated after
+    the keystore password changes.
+
+.PARAMETER serviceName
+    PowerChute Network Shutdown Windows service name. Defaults to pcns1.
 
 .PARAMETER Alias
     Destination private-key entry alias. Defaults to powerchute.
@@ -84,6 +89,8 @@ param (
     [Parameter()][ValidateNotNullOrEmpty()][string]$friendlyName = "5318008",
     [Parameter()][ValidateNotNullOrEmpty()][string]$keytoolPath = "C:\Program Files\APC\PowerChute\jre_x64\bin\keytool.exe",
     [Parameter()][ValidateNotNullOrEmpty()][string]$keystorePath = "C:\Program Files\APC\PowerChute\group1\keystore",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$configPath = "C:\Program Files\APC\PowerChute\group1\pcnsconfig.ini",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$serviceName = "pcns1",
     [Parameter()][ValidateNotNullOrEmpty()][string]$Alias = "powerchute",
     [Parameter()][Alias('DoNotDeleteCertificate')][switch]$KeepCertificate,
     [Parameter()][switch]$SkipBackup
@@ -159,6 +166,15 @@ if (-not (Test-Path -LiteralPath $keystorePath -PathType Leaf)) {
     throw "PowerChute keystore not found at '$keystorePath'. Refusing to create a new keystore."
 }
 
+if (-not (Test-Path -LiteralPath $configPath -PathType Leaf)) {
+    throw "PowerChute configuration file not found at '$configPath'."
+}
+
+$powerChuteService = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+if (-not $powerChuteService) {
+    throw "PowerChute service '$serviceName' was not found."
+}
+
 if (-not $PSBoundParameters.ContainsKey('certPass')) {
     $certPass = Read-Host -Prompt "Enter a password for the temporary PFX" -AsSecureString
 }
@@ -168,7 +184,7 @@ if (-not $PSBoundParameters.ContainsKey('keystorePass')) {
 }
 
 if (-not $PSBoundParameters.ContainsKey('currentKeystorePass')) {
-    $currentKeystorePass = ConvertTo-SecureString "changeit" -AsPlainText -Force
+    $currentKeystorePass = Read-Host -Prompt "Enter the current PowerChute keystore password" -AsSecureString
 }
 
 if ((Test-BlankSecureString -SecureString $certPass) -or
@@ -298,6 +314,9 @@ $pfxPasswordVariable = "CERTTOOL_PFX_PASS_$([Guid]::NewGuid().ToString('N'))"
 $currentKeystorePasswordVariable = "CERTTOOL_CURRENT_KEYSTORE_PASS_$([Guid]::NewGuid().ToString('N'))"
 $keystorePasswordVariable = "CERTTOOL_KEYSTORE_PASS_$([Guid]::NewGuid().ToString('N'))"
 $backupPath = $null
+$configBackupPath = $null
+$serviceStoppedByScript = $false
+$mutationStarted = $false
 
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
@@ -315,7 +334,6 @@ try {
     [Environment]::SetEnvironmentVariable($keystorePasswordVariable, $plainKeystorePassword, 'Process')
     $plainPfxPassword = $null
     $plainCurrentKeystorePassword = $null
-    $plainKeystorePassword = $null
 
     Invoke-Keytool -Path $keytoolPath -Arguments @(
         '-list',
@@ -347,10 +365,24 @@ try {
     if (-not $SkipBackup) {
         $timestamp = Get-Date -Format 'yyyyMMddHHmmssfff'
         $backupPath = "$keystorePath.$timestamp.bak"
+        $configBackupPath = "$configPath.$timestamp.bak"
         Copy-Item -LiteralPath $keystorePath -Destination $backupPath -Force -ErrorAction Stop
+        Copy-Item -LiteralPath $configPath -Destination $configBackupPath -Force -ErrorAction Stop
         Write-Host "PowerChute keystore backup created: $backupPath" -ForegroundColor Green
+        Write-Host "PowerChute configuration backup created: $configBackupPath" -ForegroundColor Green
     }
 
+    if ($powerChuteService.Status -ne [System.ServiceProcess.ServiceControllerStatus]::Stopped) {
+        Write-Host "Stopping PowerChute service '$serviceName'..." -ForegroundColor Yellow
+        Stop-Service -Name $serviceName -Force -ErrorAction Stop
+        $powerChuteService.WaitForStatus(
+            [System.ServiceProcess.ServiceControllerStatus]::Stopped,
+            [TimeSpan]::FromSeconds(60)
+        )
+        $serviceStoppedByScript = $true
+    }
+
+    $mutationStarted = $true
     Invoke-Keytool -Path $keytoolPath -Arguments @(
         '-storepasswd',
         '-keystore', $keystorePath,
@@ -419,6 +451,12 @@ try {
         throw "Imported certificate thumbprint '$verifiedThumbprint' does not match selected certificate '$normalizedThumbprint'."
     }
 
+    $configLines = @(Get-Content -LiteralPath $configPath -ErrorAction Stop |
+        Where-Object { $_ -notmatch '^\s*KeystorePassword\s*=' })
+    $configLines += "KeystorePassword = $plainKeystorePassword"
+    Set-Content -LiteralPath $configPath -Value $configLines -Encoding ASCII -Force -ErrorAction Stop
+    Write-Host "Updated KeystorePassword in PowerChute configuration: $configPath" -ForegroundColor Green
+
     Write-Host "Certificate imported and verified in PowerChute keystore under alias '$Alias'." -ForegroundColor Green
 
     if ($KeepCertificate) {
@@ -430,16 +468,41 @@ try {
         Write-Host "Certificate deleted from Windows certificate store: $certificateStorePath" -ForegroundColor Green
     }
 
-    Write-Host "Restart the APC PowerChute service to activate the new certificate." -ForegroundColor Yellow
 }
 catch {
-    if ($backupPath) {
-        Write-Warning "PowerChute keystore backup retained at '$backupPath'."
+    $operationError = $_
+    if ($mutationStarted -and $backupPath -and $configBackupPath) {
+        try {
+            Copy-Item -LiteralPath $backupPath -Destination $keystorePath -Force -ErrorAction Stop
+            Copy-Item -LiteralPath $configBackupPath -Destination $configPath -Force -ErrorAction Stop
+            Write-Warning "PowerChute keystore and configuration restored from backups."
+        }
+        catch {
+            Write-Warning "Automatic rollback failed. Restore '$backupPath' and '$configBackupPath' manually before starting PowerChute. Rollback error: $_"
+        }
     }
-    Write-Error "PowerChute certificate import failed: $_"
-    throw
+    elseif ($mutationStarted -and $SkipBackup) {
+        Write-Warning "PowerChute mutation failed and -SkipBackup prevented automatic rollback."
+    }
+    Write-Error "PowerChute certificate import failed: $operationError"
+    throw $operationError
 }
 finally {
+    if ($serviceStoppedByScript) {
+        try {
+            Write-Host "Starting PowerChute service '$serviceName'..." -ForegroundColor Yellow
+            Start-Service -Name $serviceName -ErrorAction Stop
+            $powerChuteService.WaitForStatus(
+                [System.ServiceProcess.ServiceControllerStatus]::Running,
+                [TimeSpan]::FromSeconds(60)
+            )
+            Write-Host "PowerChute service '$serviceName' is running." -ForegroundColor Green
+        }
+        catch {
+            Write-Error "Failed to restart PowerChute service '$serviceName': $_"
+        }
+    }
+
     [Environment]::SetEnvironmentVariable($pfxPasswordVariable, $null, 'Process')
     [Environment]::SetEnvironmentVariable($currentKeystorePasswordVariable, $null, 'Process')
     [Environment]::SetEnvironmentVariable($keystorePasswordVariable, $null, 'Process')
