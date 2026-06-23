@@ -8,6 +8,7 @@ A collection of PowerShell scripts to automate certificate acquisition from a Mi
 - **Offline Mode**: Generate CSRs even when the CA is unreachable for manual submission.
 - **Splunk Optimization**: `Export-SplunkCert.ps1` converts Windows certificates into PEM/KEY formats with sanitized headers for Splunk.
 - **Dual Output**: Produces both a combined `_Splunk.pem` (cert + key) and a separate `_Splunk.key` for use with `web.conf`.
+- **PowerChute Integration**: `Export-PowerChuteCert.ps1` exports a matching Windows certificate and private key into the APC PowerChute Java keystore.
 
 ## 🛠️ Prerequisites
 
@@ -65,6 +66,25 @@ For automatic retrieval, ensure:
 - The VM/system has Managed Identity enabled
 - The following secret exists in the Key Vault: `idc-kv-test/secrets/SplunkCertPass`
 - The Managed Identity has access to retrieve this secret
+
+### 3. Importing into APC PowerChute (`Export-PowerChuteCert.ps1`)
+
+Imports the matching certificate and private key into the existing PowerChute Java keystore:
+
+```powershell
+.\Export-PowerChuteCert.ps1
+```
+
+Defaults:
+
+- `keytool.exe`: `C:\Program Files\APC\PowerChute\jre_x64\bin\keytool.exe`
+- Keystore: `C:\Program Files\APC\PowerChute\group1\keystore`
+- Destination alias: `powerchute`
+- Certificate friendly name: `5318008`
+
+The script prompts separately for the temporary PFX password and PowerChute keystore password. It creates a timestamped keystore backup, replaces the configured alias, verifies the imported private-key entry and certificate thumbprint, then deletes the certificate from the Windows certificate store.
+
+Use `-KeepCertificate` to retain the Windows certificate or `-SkipBackup` to suppress the keystore backup. The script does not restart PowerChute; restart its service after a successful import.
 
 ---
 
