@@ -84,7 +84,7 @@ Defaults:
 - Destination alias: `powerchute`
 - Certificate friendly name: `5318008`
 
-The script prompts separately for the temporary PFX password and a new PowerChute keystore password. It creates timestamped backups of the keystore and `pcnsconfig.ini`, stops `pcns1`, updates the `KeystorePassword` setting, then starts PowerChute so it resets the keystore password. It waits up to 60 seconds for the asynchronous reset to complete. After validating the new password, it stops the service again, imports and verifies the certificate, and restarts the service.
+The script prompts separately for the temporary PFX password and a new PowerChute keystore password. It creates timestamped backups of the keystore and `pcnsconfig.ini`, stops `pcns1`, and updates `KeystorePassword` inside the `[NetworkManagementCard]` section. It fails safely if that section is missing. The script then starts PowerChute so it resets the keystore password and waits up to 60 seconds for the asynchronous reset to complete. After validating the new password, it stops the service again, imports and verifies the certificate, and restarts the service.
 
 It then replaces the configured alias, verifies the imported private-key entry and certificate thumbprint, and deletes the certificate from the Windows certificate store. See the [PowerChute Network Shutdown software manual](https://se.my.site.com/ckmContent/sfc/servlet.shepherd/document/download/069Kj00000b5jR7IAI) for the vendor procedure.
 

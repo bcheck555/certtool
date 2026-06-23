@@ -121,6 +121,65 @@ function ConvertTo-PlainText {
     }
 }
 
+function Set-PcnsKeystorePassword {
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory=$true)]
+        [string]$Path,
+
+        [Parameter(Mandatory=$true)]
+        [string]$Password
+    )
+
+    $lines = @(Get-Content -LiteralPath $Path -ErrorAction Stop)
+    $sectionIndex = -1
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        if ($lines[$index] -match '^\s*\[NetworkManagementCard\]\s*$') {
+            $sectionIndex = $index
+            break
+        }
+    }
+
+    if ($sectionIndex -lt 0) {
+        throw "The [NetworkManagementCard] section was not found in '$Path'."
+    }
+
+    $nextSectionIndex = $lines.Count
+    for ($index = $sectionIndex + 1; $index -lt $lines.Count; $index++) {
+        if ($lines[$index] -match '^\s*\[[^\]]+\]\s*$') {
+            $nextSectionIndex = $index
+            break
+        }
+    }
+
+    $updatedLines = New-Object System.Collections.Generic.List[string]
+    for ($index = 0; $index -le $sectionIndex; $index++) {
+        $updatedLines.Add($lines[$index])
+    }
+
+    $passwordWritten = $false
+    for ($index = $sectionIndex + 1; $index -lt $nextSectionIndex; $index++) {
+        if ($lines[$index] -match '^\s*KeystorePassword\s*=') {
+            if (-not $passwordWritten) {
+                $updatedLines.Add("KeystorePassword = $Password")
+                $passwordWritten = $true
+            }
+            continue
+        }
+        $updatedLines.Add($lines[$index])
+    }
+
+    if (-not $passwordWritten) {
+        $updatedLines.Add("KeystorePassword = $Password")
+    }
+
+    for ($index = $nextSectionIndex; $index -lt $lines.Count; $index++) {
+        $updatedLines.Add($lines[$index])
+    }
+
+    Set-Content -LiteralPath $Path -Value $updatedLines -Encoding ASCII -Force -ErrorAction Stop
+}
+
 function Invoke-Keytool {
     [CmdletBinding()]
     param (
@@ -360,11 +419,8 @@ try {
     }
 
     $mutationStarted = $true
-    $configLines = @(Get-Content -LiteralPath $configPath -ErrorAction Stop |
-        Where-Object { $_ -notmatch '^\s*KeystorePassword\s*=' })
-    $configLines += "KeystorePassword = $plainKeystorePassword"
-    Set-Content -LiteralPath $configPath -Value $configLines -Encoding ASCII -Force -ErrorAction Stop
-    Write-Host "Updated KeystorePassword in PowerChute configuration: $configPath" -ForegroundColor Green
+    Set-PcnsKeystorePassword -Path $configPath -Password $plainKeystorePassword
+    Write-Host "Updated KeystorePassword in [NetworkManagementCard]: $configPath" -ForegroundColor Green
 
     Write-Host "Starting PowerChute service '$serviceName' to apply the keystore password..." -ForegroundColor Yellow
     Start-Service -Name $serviceName -ErrorAction Stop
