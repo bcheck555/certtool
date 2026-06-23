@@ -8,6 +8,7 @@
     and Splunk Universal Forwarder.
     
     The script searches for certificates by:
+    - Friendly name matching "5318008" by default
     - SAN (Subject Alternative Name) containing the hostname.fqdn
     - Issued by the local Certificate Authority (detected via certutil)
     - Private key marked as exportable
@@ -42,13 +43,21 @@
     Optional. The CA (Certificate Authority) name to match against certificate issuer. 
     If not specified, attempts to auto-detect from certutil -dump output.
 
-.EXAMPLE
-    .\Export-SplunkCert.ps1 -certPath "C:\Splunk\etc\auth" -certPass (Read-Host -AsSecureString)
-    Searches for certificate with current hostname in SAN, issued by local CA, and exports to combined PEM.
+.PARAMETER friendlyName
+    The friendly name required during automatic certificate search. Defaults to "5318008".
+
+.PARAMETER KeepCertificate
+    Do not delete the certificate from the Windows certificate store after a successful export.
+    By default, the exported certificate is deleted from the configured store.
 
 .EXAMPLE
-    .\Export-SplunkCert.ps1 -Thumbprint "ABC123DEF..." -certPass (Read-Host -AsSecureString) -certPath "C:\SplunkCerts"
-    Exports the specified certificate by thumbprint directly to combined PEM format.
+    .\Export-SplunkCert.ps1 -certPath "C:\Splunk\etc\auth" -certPass (Read-Host -AsSecureString)
+    Searches for a certificate with friendly name "5318008", current hostname in SAN, and the local CA;
+    exports it to PEM and removes it from the Windows certificate store.
+
+.EXAMPLE
+    .\Export-SplunkCert.ps1 -Thumbprint "ABC123DEF..." -certPass (Read-Host -AsSecureString) -certPath "C:\SplunkCerts" -KeepCertificate
+    Exports the specified certificate by thumbprint without deleting it from the Windows certificate store.
 #>
 param (
     [Parameter()][ValidateNotNullOrEmpty()][string]$hostName = $env:COMPUTERNAME.ToUpper(),
@@ -58,7 +67,9 @@ param (
     [Parameter()][ValidateNotNullOrEmpty()][string]$certPath = (Get-Location).Path,
     [Parameter()][string]$Thumbprint = "",
     [Parameter()][string]$CAName = "",
-    [Parameter()][switch]$ExportUnencryptedKey
+    [Parameter()][switch]$ExportUnencryptedKey,
+    [Parameter()][ValidateNotNullOrEmpty()][string]$friendlyName = "5318008",
+    [Parameter()][Alias('DoNotDeleteCertificate')][switch]$KeepCertificate
 )
 
 function Test-BlankSecureString {
@@ -189,11 +200,12 @@ if (!(Test-Path $certPath)) {
 $sanHostname = "$hostName.$domainName"
 Write-Verbose "Searching for certificate with SAN: dns=$sanHostname"
 Write-Verbose "Searching for certificate issued by CA: $CAName"
+Write-Verbose "Searching for certificate with friendly name: $friendlyName"
 Write-Verbose "Searching for certificate with exportable private key"
 Write-Verbose "Certificate store: $certStore"
 
 if (-not $Thumbprint) {
-    # Find the certificate by SAN (Subject Alternative Name), CA issuer, and exportable private key
+    # Find the certificate by friendly name, SAN, CA issuer, and exportable private key
     $allCerts = @(Get-ChildItem -Path $certStore -ErrorAction SilentlyContinue | 
         Where-Object { $_.HasPrivateKey })
     
@@ -206,6 +218,13 @@ if (-not $Thumbprint) {
     $cert = $null
     foreach ($c in $allCerts) {
         Write-Verbose "Checking certificate: Subject=$($c.Subject), Thumbprint=$($c.Thumbprint)"
+
+        if ($c.FriendlyName -ine $friendlyName) {
+            Write-Verbose "  - Friendly name does not match. Expected: $friendlyName. Actual: $($c.FriendlyName)"
+            Write-Host "    FAILS friendly name check. Expected: $friendlyName. Actual: $($c.FriendlyName)" -ForegroundColor DarkYellow
+            continue
+        }
+        Write-Verbose "  - Friendly name matches: $friendlyName"
         
         # Check if SAN extension contains the hostname
         $sanExtension = $c.Extensions | Where-Object { $_.Oid.FriendlyName -eq "Subject Alternative Name" }
@@ -273,6 +292,7 @@ if (-not $Thumbprint) {
     if (-not $cert) {
         $certCount = $allCerts.Count
         throw "Could not find a certificate in store '$certStore' matching ALL criteria:`n" +
+              "  - Friendly name: $friendlyName`n" +
               "  - SAN contains: dns=$sanHostname`n" +
               "  - Issued by: $CAName`n" +
               "  - Private key exportable`n" +
@@ -417,6 +437,15 @@ try {
     $keyOutput = Join-Path -Path $certPath -ChildPath "$hostName`_Splunk.key"
     Set-Content -Path $keyOutput -Value $keyContent -Encoding ASCII -Force
     Write-Host "Key file created successfully: $keyOutput" -ForegroundColor Green
+
+    if ($KeepCertificate) {
+        Write-Host "Certificate retained in Windows certificate store: $certStore\$Thumbprint" -ForegroundColor Yellow
+    }
+    else {
+        $certificateStorePath = Join-Path -Path $certStore -ChildPath $Thumbprint
+        Remove-Item -Path $certificateStorePath -Force -ErrorAction Stop
+        Write-Host "Certificate deleted from Windows certificate store: $certificateStorePath" -ForegroundColor Green
+    }
 }
 catch {
     Write-Error "Error during certificate export and conversion: $_"

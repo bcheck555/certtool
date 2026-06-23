@@ -48,6 +48,7 @@ The script will prompt for requirements (RSA/ECDH, Key Length, etc.) and produce
 ### 2. Exporting for Splunk (`Export-SplunkCert.ps1`)
 
 Once the certificate is in the local store, use this script to export it for Splunk.
+Automatic selection requires the default friendly name `5318008`, matching the certificate created by `CertTool.ps1`.
 
 ```powershell
 .\Export-SplunkCert.ps1 `
@@ -55,7 +56,9 @@ Once the certificate is in the local store, use this script to export it for Spl
     -certPath "C:\SplunkCerts"
 ```
 
-**Note:** If no password is provided, this script attempts to fetch one from Azure Key Vault (`idc-kv-test`) using Managed Identity. If the Key Vault is unreachable or the system lacks Managed Identity, it will prompt you interactively. The PFX export always uses a password. To export the private key PEM without encryption, pass `-ExportUnencryptedKey`.
+**Note:** After a successful export, the certificate is deleted from the configured Windows certificate store by default. Pass `-KeepCertificate` (or `-DoNotDeleteCertificate`) to retain it.
+
+If no password is provided, this script attempts to fetch one from Azure Key Vault (`idc-kv-test`) using Managed Identity. If the Key Vault is unreachable or the system lacks Managed Identity, it will prompt you interactively. The PFX export always uses a password. To export the private key PEM without encryption, pass `-ExportUnencryptedKey`.
 
 For automatic retrieval, ensure:
 
