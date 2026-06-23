@@ -81,7 +81,7 @@ Defaults:
 - Keystore: `C:\Program Files\APC\PowerChute\group1\keystore`
 - Configuration: `C:\Program Files\APC\PowerChute\group1\pcnsconfig.ini`
 - Windows service: `pcns1`
-- Destination alias: `powerchute`
+- Destination alias: `securekey`
 - Certificate friendly name: `5318008`
 
 The script prompts separately for the temporary PFX password and a new PowerChute keystore password. It creates timestamped backups of the keystore and `pcnsconfig.ini`, stops `pcns1`, and updates `KeystorePassword` inside the `[NetworkManagementCard]` section. It fails safely if that section is missing. The script then starts PowerChute so it resets the keystore password and waits up to 60 seconds for the asynchronous reset to complete. After validating the new password, it stops the service again, imports and verifies the certificate, and restarts the service.

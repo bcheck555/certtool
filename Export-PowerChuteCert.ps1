@@ -54,7 +54,7 @@
     PowerChute Network Shutdown Windows service name. Defaults to pcns1.
 
 .PARAMETER Alias
-    Destination private-key entry alias. Defaults to powerchute.
+    Destination private-key entry alias. Defaults to securekey.
 
 .PARAMETER KeepCertificate
     Retain the certificate in the Windows certificate store after successful import.
@@ -66,10 +66,10 @@
     .\Export-PowerChuteCert.ps1
 
     Finds the matching certificate, backs up the PowerChute keystore, replaces the
-    powerchute alias, verifies the import, and removes the Windows certificate.
+    securekey alias, verifies the import, and removes the Windows certificate.
 
 .EXAMPLE
-    .\Export-PowerChuteCert.ps1 -Thumbprint "ABC123..." -Alias "powerchute" -KeepCertificate
+    .\Export-PowerChuteCert.ps1 -Thumbprint "ABC123..." -Alias "securekey" -KeepCertificate
 
     Imports a specific certificate and retains it in the Windows certificate store.
 #>
@@ -87,7 +87,7 @@ param (
     [Parameter()][ValidateNotNullOrEmpty()][string]$keystorePath = "C:\Program Files\APC\PowerChute\group1\keystore",
     [Parameter()][ValidateNotNullOrEmpty()][string]$configPath = "C:\Program Files\APC\PowerChute\group1\pcnsconfig.ini",
     [Parameter()][ValidateNotNullOrEmpty()][string]$serviceName = "pcns1",
-    [Parameter()][ValidateNotNullOrEmpty()][string]$Alias = "powerchute",
+    [Parameter()][ValidateNotNullOrEmpty()][string]$Alias = "securekey",
     [Parameter()][Alias('DoNotDeleteCertificate')][switch]$KeepCertificate,
     [Parameter()][switch]$SkipBackup
 )
